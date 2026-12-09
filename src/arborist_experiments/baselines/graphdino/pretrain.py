@@ -21,10 +21,8 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset, get_worker_info
 
-from arborist_experiments.baselines.graphdino.dino import (
-    GraphAugmentations,
-    GraphDINOPretrainer,
-)
+from arborist_experiments.baselines.graphdino.augmentation import GraphAugmentations
+from arborist_experiments.baselines.graphdino.distillation import GraphDINOPretrainer
 from arborist_experiments.baselines.graphdino.graph import collate_graphs, subsample
 
 class ViewDataset(Dataset):

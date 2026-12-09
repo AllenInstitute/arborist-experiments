@@ -1,6 +1,6 @@
-from arborist_experiments.baselines.graphdino.dino import (
+from arborist_experiments.baselines.graphdino.augmentation import GraphAugmentations
+from arborist_experiments.baselines.graphdino.distillation import (
     DINOLoss,
-    GraphAugmentations,
     GraphDINOPretrainer,
 )
 from arborist_experiments.baselines.graphdino.graph import (
