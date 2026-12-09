@@ -9,6 +9,7 @@ from arborist_experiments.baselines.graphdino import (
     GraphDINO,
     GraphDINOPretrainer,
 )
+from arborist_experiments.baselines.morphvae import MorphVAE
 from arborist_experiments.baselines.tmd import (
     TMD,
     persistence_barcode,
