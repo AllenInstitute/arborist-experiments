@@ -12,6 +12,7 @@ CNN3D in every experiment and is built directly.
 
 from arborist.models.arborist import ArboristEncoder
 
+from arborist_experiments.baselines.graphdino import GraphDINO
 from arborist_experiments.baselines.tmd import TMD
 
 
@@ -23,6 +24,7 @@ class GraphEncoderFactory:
 
     registry = {
         "arborist": ArboristEncoder,
+        "graphdino": GraphDINO,
         "tmd": TMD,
     }
 
