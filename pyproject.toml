@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "arborist-experiments"
 version = "0.1.0"
@@ -12,8 +16,14 @@ dependencies = [
     "pandas",
     "pytest>=8.3.5",
     "ruff>=0.9.9",
-    "torch>=2.1.0",
+    "scikit-learn",
+    "scipy",
+    "tensorstore",
+    "torch>=2.4.0",
 ]
+
+[project.scripts]
+train-multimodal-arborist = "arborist_experiments.tasks.merge_detection.train:main"
 
 [project.optional-dependencies]
 docs = [

@@ -1,0 +1,105 @@
+# Merge detection
+
+## Just train multimodal Arborist
+
+From the repository root, with Python 3.11 and [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --python 3.11
+uv run train-multimodal-arborist --packs /data/packs --output /results/merge
+```
+
+Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. The reference public dependencies are `AllenInstitute/arborist` at `3030b2a` and `AllenInstitute/neuron-proofreader` at `b8e5c0e`. Keep your resolved environment and staged inputs fixed when comparing runs.
+
+The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then [the residual fusion model](multimodal.py). It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
+
+**Already have the two pretrained models?** Skip their training entirely:
+
+```bash
+uv run train-multimodal-arborist --packs /data/packs --output /results/fusion \
+  --vision-root /results/vision --arborist-root /results/morphology
+```
+
+These roots must contain `resnet3d_s0/best.pth` and `flat5_d256_s0/best.pth`, respectively. Each seed uses its matching weights. Supplying only one root trains the other model. Rerunning the same command reuses completed stages with matching settings. Interrupted stages restart from the beginning; use a fresh output directory when changing data or replacing checkpoints in place.
+
+## Stage data once
+
+The software does **not** include images, annotations, benchmark answers or pretrained weights. Use authorized copies of the original data. If you already have the aligned packs below, skip staging. Training does not require access to the test brain.
+
+| Split | Pack names |
+|---|---|
+| Train | `653159`, `715345`, `730902`, `750318`, `751473`, `794491`, `802449` |
+| Validation | `789202` |
+| Sparse IT2 benchmark | `794495_unet_it2_sparse` |
+
+Create `manifest.json` outside the repository, with one entry per brain. Each `directory` points **directly** at a segmentation directory or IT2 root. `image` points at the **scale-0 array** (not the pyramid root) of the original intensity Zarr v2 volume. Local paths are relative to the manifest; `s3://` and `gs://` paths use the public proofreader's TensorStore reader. Spatial axes are ZYX, with any leading time/channel indices set to zero. SWCs are in world XYZ microns; the XYZ voxel size is `(0.748, 0.748, 1.0)` µm.
+
+```json
+{
+  "653159": {"directory": "curated/653159/segmentation", "image": "images/653159.zarr/0"},
+  "715345": {"directory": "curated/715345/segmentation", "image": "images/715345.zarr/0"},
+  "730902": {"directory": "curated/730902/segmentation", "image": "images/730902.zarr/0"},
+  "750318": {"directory": "curated/750318/segmentation", "image": "images/750318.zarr/0"},
+  "751473": {"directory": "curated/751473/segmentation", "image": "images/751473.zarr/0"},
+  "794491": {"directory": "curated/794491/segmentation", "image": "images/794491.zarr/0"},
+  "802449": {"directory": "curated/802449/segmentation", "image": "images/802449.zarr/0"},
+  "789202": {"directory": "curated/789202/segmentation", "image": "images/789202.zarr/0"},
+  "794495_unet_it2_sparse": {"directory": "it2", "image": "images/794495.zarr/0"}
+}
+```
+
+- **Curated:** each segmentation directory contains `fragments/world/`, `merge_sites/` and `nonmerge_sites/` with SWCs or SWC ZIPs. The proofreader snaps each annotation to a fragment, rejects distances over 10 µm and freezes a negative pool with the brain ID as seed. Target 5 negatives per positive for training, 4 for validation; `715345` uses annotations only. Fragment minimum length is 40 µm, node spacing 5 µm and pruning depth 20 µm.
+- **IT2:** `it2/data/pred_swcs/unique_swcs.zip` contains the union of fragment SWCs. Under `it2/data/pred_swcs/`, provide either `<neuron_id>/*.swc` or `neuron_to_swc_ids.json` mapping neuron IDs to lists of SWC filename stems. `it2/data/gt_swcs/<neuron_id>.swc` contains each ground-truth tracing. `it2/solution.csv` has `neuron_id,xyz` (or `cell_id,xyz_um`), with quoted XYZ triples, e.g. `example,"(10, 20, 30)"`. Benchmark fragments use the 50 µm length cutoff.
+
+```bash
+uv run python -m arborist_experiments.tasks.merge_detection.stage \
+  --manifest /data/manifest.json --packs /data/packs --depths 256
+```
+
+Pass `--depths 64 128 256` to stage a radius sweep in one pass, or `--brains 789202` to stage only one brain. A separate curated `794495` pack is optional and never used for fitting. Use an empty destination for a new dataset. Staging rewrites the requested packs.
+
+Each pack comprises `<name>.json` (site index), `<name>.bin` (compressed raw uint16 windows and bit-packed skeleton masks) and `<name>_trees_d256.pt` (tensor-only curves and parents). Tree and image rows use the same graph root. New tree packs record ordered ZYX voxels for alignment checks. Older tensor-only packs without voxel IDs must already be in patch order. Retain the same frozen packs for exact site identity: reparsing SWCs in parallel can change site order and sampled negatives.
+
+## Training protocol and controls
+
+| Stage | Maximum epochs | Patience | Peak learning rate |
+|---|---:|---:|---:|
+| ResNet-3D or other vision model | 120 | 35 | 0.0001 |
+| Arborist | 200 | 50 | 0.0001 |
+| Multimodal | 60 | 25 | 0.0001 fusion, 0.00001 backbones |
+
+- Training uses balanced classes, up to 1,000 examples per brain per epoch, targeting 70% annotated negatives. Use batch size 16, AdamW, five warmup epochs, cosine decay and gradient clipping at 5. `--batch-size` and `--epochs` override defaults for smaller runs.
+- The vision model sees two 96³ channels: raw microscopy transformed by `asinh((I − p50) / (4 × max(p90 − p50, 1)))` and a binary skeleton mask with a five-voxel kernel. Percentiles use positive intensities, **not** the mask. Training crops from 106³ windows and applies [augmentations](augmentations.py).
+- Flat Arborist uses five graph layers. `--arm subtree` uses two local plus three global layers. Both use five nodes per curve token. `--depth` changes the tree radius, not the image size.
+- Fusion starts at the mean of the two logits (epoch −1). Train only the residual fusion layers and mixing weights for eight epochs. Then fine-tune with an auxiliary BCE weight of 0.5 per branch. Modality dropout is 0.2 in the interaction branch.
+- Checkpoint selection uses validation F1 at a 95% recall floor. `best.pth` stores **both** `val95` and `val96` thresholds at that epoch, not separate weights. `run_config.json`, `metrics.jsonl` and `done.json` record the run. Seeds control initialization, sampling and augmentation; GPU kernels and different library versions can still change numerical results.
+
+```bash
+# Three seeds for the default model; no other arms.
+uv run train-multimodal-arborist --packs /data/packs --output /results/merge --seeds 0 1 2
+
+# Optional subtree comparison at a different radius. The vision run is reused.
+uv run train-multimodal-arborist --packs /data/packs --output /results/merge \
+  --arm subtree --depth 128 --seeds 0 1 2
+
+# Individual controls: arborist, cnn3d, resnet3d, convnext3d, vit3d, swin3d.
+uv run python -m arborist_experiments.tasks.merge_detection.train \
+  --model arborist --packs /data/packs --output /results/merge --seeds 0 1 2
+```
+
+## Evaluate sparse IT2
+
+```bash
+uv run python -m arborist_experiments.tasks.merge_detection.evaluate \
+  --packs /data/packs --checkpoints /results/merge/*/best.pth --output /results/it2
+```
+
+If an existing IT2 pack lacks per-neuron metadata, add `--benchmark-dir /data/it2` to reconstruct it from the raw benchmark. The evaluator checks SWC IDs and coordinates rounded to 0.01 µm before matching the rows.
+
+Use just `/results/merge/resnet3d_flat5_d256_s*/best.pth` for the fused model alone. The evaluator writes `it2.csv` (per run and threshold) and `summary.csv` (mean and sample standard deviation across seeds). A one-seed standard deviation is undefined.
+
+- Score each unique branch point within 15 µm of a tracing once; expand shared sites per neuron for ROC-AUC and PR-AUC (average precision). Match predictions independently per neuron after score-ordered 8 µm suppression. A GT merge is detected if any retained prediction is within 25 µm. Extra hits on the same GT are not false positives.
+- `recall` uses **all** GT merges. `reach_rec` uses only merges reachable by any candidate before suppression. `f1` and `reach_f1` use the corresponding denominators. The reference IT2 input has 22 tracings, 5,190 unique candidates, 399 GT merges and 352 reachable merges. Check these totals before comparing results.
+- **`val95` and `val96`** are fixed from validation. **`reach95` and `reach96`** are retrospective, test-label-matched comparisons using ten binary-search steps; never deploy these as validation thresholds. Check actual reachable recall for ties or unattainable targets.
+
+Run the focused tests with `uv run pytest -q tests/test_merge_detection.py`.

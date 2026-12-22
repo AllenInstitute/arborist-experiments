@@ -1,0 +1,140 @@
+"""Offline regression tests for the merge detection experiment."""
+
+import json
+
+from arborist.data.datasets import build_tree_sample
+import numpy as np
+import pytest
+import torch
+
+from arborist_experiments.tasks.merge_detection import models, packs, train
+from arborist_experiments.tasks.merge_detection.augmentations import prepare_eval_patch
+from arborist_experiments.tasks.merge_detection.batches import batches
+from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
+from arborist_experiments.tasks.merge_detection.vision_models import ResNet3D18
+
+
+def _trees():
+    return [build_tree_sample([np.eye(3, dtype=np.float32) * n], [(0, 1)]) for n in (1, 2)]
+
+
+def _stage(root, name):
+    raw = np.arange(16**3, dtype=np.uint16).reshape((16,) * 3)
+    voxels = [[1, 2, 3], [4, 5, 6]]
+    records = [
+        ({"label": i, "voxel_zyx": xyz}, packs.encode_patch(raw, raw % 2 == i))
+        for i, xyz in enumerate(voxels)
+    ]
+    packs.write_patch_pack(root, name, raw.shape, raw.shape, records)
+    packs.save_tree_pack(packs.tree_pack_path(root, name, 256), _trees(), voxels)
+
+
+def test_adaptive_asinh_ignores_mask_and_zeros():
+    raw = np.array([0, 2, 6, 10], dtype=np.uint16).reshape(1, 2, 2)
+    a = prepare_eval_patch(raw, np.zeros_like(raw), raw.shape)
+    b = prepare_eval_patch(raw, np.ones_like(raw), raw.shape)
+    np.testing.assert_allclose(a[0], np.arcsinh((raw.astype(float) - 6) / (4 * 3.2)), rtol=1e-6)
+    np.testing.assert_array_equal(a[0], b[0])
+    np.testing.assert_array_equal(b[1], 1)
+
+
+def test_packs_preserve_pairing_and_reject_swapped_sites(tmp_path):
+    _stage(tmp_path, "sample")
+    pack = packs.Pack.open(tmp_path, "sample", "multimodal", 256)
+    (batch,) = batches([pack], 2)
+    assert tuple(batch.images.shape) == (2, 2, 16, 16, 16)
+    assert batch.labels.tolist() == [[0], [1]]
+    assert batch.images[:, 1, 0, 0, 0].tolist() == [1, 0]
+    assert [tree.curves[0][0, 0] for tree in batch.trees] == [1, 2]
+
+    path = tmp_path / "sample.json"
+    index = json.loads(path.read_text())
+    index["sites"].reverse()
+    path.write_text(json.dumps(index))
+    with pytest.raises(ValueError, match="coordinates differ"):
+        packs.Pack.open(tmp_path, "sample", "multimodal", 256)
+
+
+def test_balanced_negative_mix_and_per_brain_cap():
+    sites = (
+        [{"label": 1}] * 900 + [{"label": 0}] * 500 + [{"label": 0, "is_annotated": False}] * 500
+    )
+    pack = packs.Pack(sites, (1, 1, 1), (1, 1, 1), None, None)
+    chosen = pack.sample(np.random.default_rng(1))
+    assert len(set(chosen)) == 1000
+    assert (chosen < 900).sum() == 500
+    assert (chosen >= 1400).sum() == 150
+
+
+@pytest.mark.parametrize("arm", ["flat5", "subtree"])
+def test_fusion_starts_at_mean_logit_and_freezes_batch_norm(tmp_path, arm):
+    vision = ResNet3D18(channels=(4, 8, 16, 32), layers=(1, 1, 1, 1)).eval()
+    tree = models.ArboristClassifier(models.arborist_kwargs_for_arm(arm)).eval()
+    for name, model in [("vision", vision), ("tree", tree)]:
+        torch.save({"state_dict": model.state_dict(), "config": model.config}, tmp_path / name)
+    fusion = models.warm_start(
+        tmp_path / "vision", tmp_path / "tree", arm, seed=0, depth=256
+    ).eval()
+    img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
+    with torch.no_grad():
+        expected = (vision(img) + tree(trees)) / 2
+        torch.testing.assert_close(fusion(img, trees), expected)
+    fusion.set_backbones_frozen(True)
+    fusion.train()
+    assert not fusion.vision.training and not fusion.arborist.training
+    assert not any(p.requires_grad for p in fusion.backbone_parameters())
+    assert all(p.requires_grad for p in fusion.fusion_parameters())
+    fusion.set_backbones_frozen(False)
+    fusion.train()
+    assert all(p.requires_grad for p in fusion.parameters())
+
+
+def test_it2_realigns_existing_packs_by_fragment_and_position():
+    rows = [{"swc_id": name, "xyz": [1, 2, 3]} for name in ("a", "b")]
+    neurons = {"one": {"indices": [0], "gt_xyz": []}, "two": {"indices": [1, 0], "gt_xyz": []}}
+    aligned = align_neurons(rows[::-1], rows, neurons)
+    assert aligned["one"]["indices"] == [1]
+    assert aligned["two"]["indices"] == [0, 1]
+    with pytest.raises(ValueError, match="restage"):
+        align_neurons(rows[:1], rows, neurons)
+
+
+def test_it2_matches_per_neuron_and_suppresses_nearby_false_alarms():
+    sites = [{"xyz": [i, 0, 0]} for i in (0, 12, 80, 88)]
+    neurons = {
+        "a": {"indices": [0, 1, 2, 3], "gt_xyz": [[0, 0, 0], [200, 0, 0]]},
+        "b": {"indices": [0], "gt_xyz": []},
+        "c": {"indices": [], "gt_xyz": [[1, 0, 0]]},
+    }
+    rows = evaluate_it2(sites, neurons, np.array([0.9, 0.8, 0.7, 0.6]), {"val95": 0.6})
+    val = rows[0]
+    assert (val["n_gt"], val["n_reach"], val["tp"], val["fp"], val["fn"]) == (3, 1, 1, 2, 2)
+    assert val["recall"] == pytest.approx(1 / 3)
+    assert val["reach_rec"] == 1
+    assert val["roc_auc"] == pytest.approx(0.75)
+    assert rows[1]["tag"] == "reach95"
+    assert 0.899 <= rows[1]["thr"] <= 0.9
+
+
+def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypatch):
+    # A small ResNet keeps the full three-stage CPU test lightweight.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(
+        train,
+        "build_vision_model",
+        lambda name, input_shape: ResNet3D18(
+            input_shape=input_shape, channels=(4, 8, 16, 32), layers=(1, 1, 1, 1)
+        ),
+    )
+    for name in (*packs.TRAIN, packs.VAL):
+        _stage(tmp_path, name)
+    out = tmp_path / "runs"
+    train.main(["--packs", str(tmp_path), "--output", str(out), "--epochs", "1"])
+    assert {d.name for d in out.iterdir()} == {
+        "resnet3d_s0",
+        "flat5_d256_s0",
+        "resnet3d_flat5_d256_s0",
+    }
+    model, state = models.load_model(out / "resnet3d_flat5_d256_s0/best.pth")
+    assert 0 <= state["val_threshold_96"] <= state["val_threshold_95"] <= 1
+    assert model(torch.randn(2, 2, 16, 16, 16), _trees()).shape == (2, 1)
