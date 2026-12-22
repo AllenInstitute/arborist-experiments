@@ -48,7 +48,7 @@ def test_spatial_augmentation_keeps_channels_aligned():
     no_noise = IntensityAugmentation(
         offset_jitter=0, scale_jitter=0, bias_field_max=0, noise_std_max=0, blur_prob=0
     )
-    transform = PatchTransform((6, 8, 8), intensity=AdaptiveAsinh(no_noise, z_dropout_prob=0))
+    transform = PatchTransform((6, 8, 8), intensity=AdaptiveAsinh(no_noise))
     mask = np.random.default_rng(1).random((10, 12, 12)) < 0.25
     raw = np.where(mask, 20, 10).astype(np.uint16)
     image, transformed_mask = transform(raw, mask, np.random.default_rng(7))
@@ -59,10 +59,10 @@ def test_spatial_augmentation_keeps_channels_aligned():
 def test_patch_augmentation_replays_from_seed_and_preserves_mask():
     raw = np.arange(12**3, dtype=np.uint16).reshape((12,) * 3)
     mask = np.ones_like(raw)
-    transform = PatchTransform((8, 8, 8), intensity=AdaptiveAsinh(z_dropout_prob=1))
-    patch = transform(raw, mask, np.random.default_rng(0))
-    np.testing.assert_array_equal(patch, transform(raw, mask, np.random.default_rng(0)))
-    assert np.any(np.all(patch[0] == 0, axis=(1, 2)))
+    transform = PatchTransform((8, 8, 8))
+    patch = transform(raw, mask, np.random.default_rng(6))
+    np.testing.assert_array_equal(patch, transform(raw, mask, np.random.default_rng(6)))
+    assert np.count_nonzero(patch[0], axis=(1, 2)).min() > 0
     np.testing.assert_array_equal(patch[1], 1)
     np.testing.assert_array_equal(AdaptiveAsinh()(np.zeros_like(raw)), 0)
 
