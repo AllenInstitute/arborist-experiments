@@ -51,8 +51,8 @@ def test_spatial_augmentation_keeps_channels_aligned():
     transform = PatchTransform((6, 8, 8), intensity=AdaptiveAsinh(no_noise))
     mask = np.random.default_rng(1).random((10, 12, 12)) < 0.25
     raw = np.where(mask, 20, 10).astype(np.uint16)
-    image, transformed_mask = transform(raw, mask, np.random.default_rng(7))
-    np.testing.assert_array_equal(image > 0, transformed_mask)
+    img, transformed_mask = transform(raw, mask, np.random.default_rng(7))
+    np.testing.assert_array_equal(img > 0, transformed_mask)
     np.testing.assert_array_equal(raw, np.where(mask, 20, 10))
 
 

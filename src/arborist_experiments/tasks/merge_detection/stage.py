@@ -82,12 +82,12 @@ class Sites:
                 block = slice(start, start + 16)
                 yield from pool.map(extract, zip(self.nodes[block], self.rows[block], strict=True))
 
-    def save(self, root: Path, name: str, image: str, depths: list[int]):
+    def save(self, root: Path, name: str, img: str, depths: list[int]):
         if not self.nodes:
             raise ValueError(f"{name}: no sites to stage")
         shape = (96, 96, 96)
         window = (106, 106, 106) if name in TRAIN else shape
-        config = ImageConfig(img_path=image, patch_shape=shape, mask_kernel_size=5)
+        config = ImageConfig(img_path=img, patch_shape=shape, mask_kernel_size=5)
         reader = DetectionPatchLoader(self.graph, config)
         write_patch_pack(root, name, window, shape, self.records(reader, window), self.metadata)
 
@@ -123,10 +123,10 @@ def main(argv=None):
             sites = Sites(*benchmark_sites(directory))
         else:
             sites = Sites.curated(name, directory)
-        image = spec["image"]
-        if not image.startswith(("s3://", "gs://")):
-            image = str((args.manifest.parent / image).resolve())
-        sites.save(args.packs, name, image, args.depths)
+        img = spec["image"]
+        if not img.startswith(("s3://", "gs://")):
+            img = str((args.manifest.parent / img).resolve())
+        sites.save(args.packs, name, img, args.depths)
         del sites
 
 
