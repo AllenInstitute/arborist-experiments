@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from neuron_proofreader.models.resnet3d import ResNet3D18
+from neuron_proofreader.models.vision_models import ResNet3D18
 import torch
 from torch import nn
 
@@ -67,7 +67,7 @@ def load_model(
     if kind == "GraphOnly":
         model = ArboristClassifier(cfg["arborist"])
     elif kind == "resnet3d":
-        model = ResNet3D18(**cfg)
+        model = ResNet3D18.from_config(state["config"])
     elif kind == "multimodal_arborist":
         vision = vision_factory(cfg.pop("vision"))
         model = MultimodalArborist(vision, **cfg)

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import random
 
-from neuron_proofreader.models.resnet3d import ResNet3D18
+from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
 import torch
 

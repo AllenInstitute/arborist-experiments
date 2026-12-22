@@ -7,17 +7,17 @@ import numpy as np
 import pytest
 import torch
 
-from arborist_experiments.tasks.merge_detection import models, packs, train
 from neuron_proofreader.machine_learning.patch_transforms import (
     AdaptiveAsinh,
     IntensityAugmentation,
     PatchTransform,
 )
 from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
+from neuron_proofreader.models.vision_models import CNN3D, ResNet3D18
+
+from arborist_experiments.tasks.merge_detection import models, packs, train
 from arborist_experiments.tasks.merge_detection.batches import batches
 from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
-from neuron_proofreader.models.resnet3d import ResNet3D18
-from neuron_proofreader.models.vision_models import CNN3D
 from arborist_experiments.tasks.merge_detection.multimodal import MultimodalArborist
 
 
@@ -125,7 +125,7 @@ def test_fusion_accepts_another_proofreader_encoder(tmp_path):
     model = MultimodalArborist(vision).eval()
     path = tmp_path / "fusion.pth"
     torch.save({"state_dict": model.state_dict(), "config": model.config}, path)
-    restored, _ = models.load_model(path, vision_factory=lambda cfg: CNN3D(**cfg))
+    restored, _ = models.load_model(path, vision_factory=CNN3D.from_config)
     img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
     with torch.no_grad():
         torch.testing.assert_close(restored(img, trees), model(img, trees))

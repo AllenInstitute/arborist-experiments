@@ -9,7 +9,7 @@ uv sync --python 3.11
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge
 ```
 
-Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms`, `merge_proofreading.merge_sites` and `models.resnet3d`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
+Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms`, `merge_proofreading.merge_sites` and `models.vision_models.ResNet3D18`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
 
 The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then [the residual fusion model](multimodal.py). It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
 
@@ -29,7 +29,7 @@ These roots must contain `resnet3d_s0/best.pth` and `flat5_d256_s0/best.pth`, re
 | Select the model, seed and pretrained checkpoints | [train.py](train.py) |
 | Change the residual fusion or freezing behavior | [multimodal.py](multimodal.py) |
 | Change the Arborist arms | [morphology.py](morphology.py) |
-| Change the image encoder | `neuron_proofreader.models.resnet3d.ResNet3D18` |
+| Change the image encoder | `neuron_proofreader.models.vision_models` (`ResNet3D18` or `CNN3D`) |
 | Load a trained detector or warm-start fusion | [models.py](models.py) |
 | Change the schedule, loss or checkpoint criteria | [training.py](training.py) |
 | Stage sites, store raw data or assemble minibatches | [stage.py](stage.py), [packs.py](packs.py), [batches.py](batches.py) |
