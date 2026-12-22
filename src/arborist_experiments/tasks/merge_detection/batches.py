@@ -8,7 +8,7 @@ import random
 from arborist.data.augmentation import TreeSampleTransforms
 from arborist.data.datasets import TreeSample
 from neuron_proofreader.machine_learning.patch_transforms import PatchTransform
-from neuron_proofreader.merge_proofreading import sampling
+from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
 import numpy as np
 import torch
 
@@ -39,30 +39,13 @@ def training_packs(root: Path, model: str, depth: int) -> tuple[list[Pack], list
     return packs[:-1], packs[-1:]
 
 
-def sample_sites(sites: list[dict], rng: np.random.Generator) -> np.ndarray:
-    """Balance one brain's positives and negatives, capped at 1,000 sites."""
-    positives, annotated, generated = [], [], []
-    for i, site in enumerate(sites):
-        if site["label"] == 1:
-            positives.append(i)
-        elif site.get("is_annotated", True):
-            annotated.append(i)
-        else:
-            generated.append(i)
-
-    # Use the same negative mix as the live proofreader dataset.
-    available = min(len(positives), len(annotated) + len(generated))
-    n_pos, n_neg = sampling.cap_class_counts(len(positives), available, 1000)
-    pos = rng.choice(positives, size=n_pos, replace=False)
-    neg = sampling.sample_negatives(annotated, generated, n_neg, rng)
-    return np.concatenate((pos, neg))
-
-
 def _order(packs, size, rng):
     """Keep evaluation in exact pack order; bucket tree-only training by length."""
     if rng is None:
         return [(p, i) for p in packs for i in range(len(p.sites))]
-    items = [(p, i) for p in packs for i in sample_sites(p.sites, rng)]
+    items = [
+        (pack, i) for pack in packs for i in sample_packed_sites(pack.sites, rng, max_examples=1000)
+    ]
     if packs[0].data is not None:
         return [items[i] for i in rng.permutation(len(items))]
     items.sort(key=lambda item: len(item[0].trees[item[1]].curves) + random.uniform(0, 4))

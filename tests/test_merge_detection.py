@@ -13,7 +13,8 @@ from neuron_proofreader.machine_learning.patch_transforms import (
     IntensityAugmentation,
     PatchTransform,
 )
-from arborist_experiments.tasks.merge_detection.batches import batches, sample_sites
+from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
+from arborist_experiments.tasks.merge_detection.batches import batches
 from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
 from arborist_experiments.tasks.merge_detection.vision_models import ResNet3D18
 
@@ -88,7 +89,7 @@ def test_balanced_negative_mix_and_per_brain_cap():
     sites = (
         [{"label": 1}] * 900 + [{"label": 0}] * 500 + [{"label": 0, "is_annotated": False}] * 500
     )
-    chosen = sample_sites(sites, np.random.default_rng(1))
+    chosen = sample_packed_sites(sites, np.random.default_rng(1), max_examples=1000)
     assert len(set(chosen)) == 1000
     assert (chosen < 900).sum() == 500
     assert (chosen >= 1400).sum() == 150

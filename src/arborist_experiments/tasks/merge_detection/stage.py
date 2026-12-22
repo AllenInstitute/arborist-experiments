@@ -8,7 +8,7 @@ from pathlib import Path
 
 from neuron_proofreader.configs import GraphConfig, ImageConfig
 from neuron_proofreader.machine_learning.image_dataloader import DetectionPatchLoader
-from neuron_proofreader.merge_proofreading.merge_datamodules import BrainDataset
+from neuron_proofreader.merge_proofreading.brain_dataset import BrainDataset
 from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
 
 from .it2 import benchmark_sites
