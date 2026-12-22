@@ -9,7 +9,7 @@ uv sync --python 3.11
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge
 ```
 
-Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. The reference public dependencies are `AllenInstitute/arborist` at `3030b2a` and `AllenInstitute/neuron-proofreader` at `b8e5c0e`. Keep your resolved environment and staged inputs fixed when comparing runs.
+Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms` and `merge_proofreading.sampling`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
 
 The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then [the residual fusion model](multimodal.py). It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
 
@@ -21,6 +21,20 @@ uv run train-multimodal-arborist --packs /data/packs --output /results/fusion \
 ```
 
 These roots must contain `resnet3d_s0/best.pth` and `flat5_d256_s0/best.pth`, respectively. Each seed uses its matching weights. Supplying only one root trains the other model. Rerunning the same command reuses completed stages with matching settings. Interrupted stages restart from the beginning; use a fresh output directory when changing data or replacing checkpoints in place.
+
+## Where to make changes
+
+| Concern | Source |
+|---|---|
+| Select the model, seed and pretrained checkpoints | [train.py](train.py) |
+| Change the residual fusion or freezing behavior | [multimodal.py](multimodal.py) |
+| Change the Arborist arms or vision backbones | [morphology.py](morphology.py), [vision_models](vision_models/) |
+| Load a trained detector or warm-start fusion | [models.py](models.py) |
+| Change the schedule, loss or checkpoint criteria | [training.py](training.py) |
+| Stage sites, store raw data or assemble minibatches | [stage.py](stage.py), [packs.py](packs.py), [batches.py](batches.py) |
+| Change spatial matching or reporting | [it2.py](it2.py), [evaluate.py](evaluate.py) |
+
+Image reads, skeleton masks, paired patch transforms and class sampling live in **neuron-proofreader**. The experiment chooses the patch size, sampling budget and splits. The pack format stores raw windows, so changing augmentation does not require staging them again.
 
 ## Stage data once
 
@@ -69,7 +83,7 @@ Each pack comprises `<name>.json` (site index), `<name>.bin` (compressed raw uin
 | Multimodal | 60 | 25 | 0.0001 fusion, 0.00001 backbones |
 
 - Training uses balanced classes, up to 1,000 examples per brain per epoch, targeting 70% annotated negatives. Use batch size 16, AdamW, five warmup epochs, cosine decay and gradient clipping at 5. `--batch-size` and `--epochs` override defaults for smaller runs.
-- The vision model sees two 96³ channels: raw microscopy transformed by `asinh((I − p50) / (4 × max(p90 − p50, 1)))` and a binary skeleton mask with a five-voxel kernel. Percentiles use positive intensities, **not** the mask. Training crops from 106³ windows and applies [augmentations](augmentations.py).
+- The vision model sees two 96³ channels: raw microscopy transformed by `asinh((I − p50) / (4 × max(p90 − p50, 1)))` and a binary skeleton mask with a five-voxel kernel. Percentiles use positive intensities, **not** the mask. Training crops from 106³ windows. `neuron_proofreader.machine_learning.patch_transforms.PatchTransform` samples one spatial view for both channels and perturbs only image intensity. Evaluation uses a center crop without augmentation.
 - Flat Arborist uses five graph layers. `--arm subtree` uses two local plus three global layers. Both use five nodes per curve token. `--depth` changes the tree radius, not the image size.
 - Fusion starts at the mean of the two logits (epoch −1). Train only the residual fusion layers and mixing weights for eight epochs. Then fine-tune with an auxiliary BCE weight of 0.5 per branch. Modality dropout is 0.2 in the interaction branch.
 - Checkpoint selection uses validation F1 at a 95% recall floor. `best.pth` stores **both** `val95` and `val96` thresholds at that epoch, not separate weights. `run_config.json`, `metrics.jsonl` and `done.json` record the run. Seeds control initialization, sampling and augmentation; GPU kernels and different library versions can still change numerical results.

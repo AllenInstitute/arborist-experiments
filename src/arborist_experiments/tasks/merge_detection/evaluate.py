@@ -12,7 +12,7 @@ from .batches import batches
 from .it2 import align_neurons, benchmark_sites, evaluate_it2
 from .models import load_model
 from .packs import BENCHMARK, Pack
-from .train import autocast
+from .training import autocast
 
 
 def load_neurons(packs: Path, benchmark_dir: Path | None) -> dict:

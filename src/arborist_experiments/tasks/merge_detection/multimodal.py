@@ -5,8 +5,6 @@ warm-starting.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
-import re
-from types import MappingProxyType
 from typing import Any
 
 import torch
@@ -14,92 +12,8 @@ import torch.nn as nn
 
 from arborist.models.arborist import ArboristEncoder
 
-from .vision_models import (
-    DEFAULT_INPUT_SHAPE,
-    ResNet3D18,
-)
-
-# (graph_pooling, graph_n_layers) per Arborist arm; both arms have 5 layers
-ARBORIST_ARMS = MappingProxyType(
-    {
-        "flat5": ("flat", 5),
-        "subtree": ("subtree", 3),
-    }
-)
-
-# Default Arborist merge-detection architecture hyperparameters
-DEFAULT_ARBORIST_KWARGS = MappingProxyType(
-    {
-        "curve_latent_dim": 64,
-        "curve_nodes_per_token": 5,
-        "curve_d_token": 64,
-        "curve_d_ff": 128,
-        "curve_n_layers": 4,
-        "graph_d_ff": 128,
-        "graph_n_local_layers": 2,
-    }
-)
-
-_LEGACY_CURVE_PATTERNS = (
-    (
-        re.compile(
-            r"^(arborist\.curve_encoder\.)transformer\.layers\.(\d+)\."
-            r"self_attn\.in_proj_(weight|bias)$"
-        ),
-        r"\1layers.\2.attn.qkv.\3",
-    ),
-    (
-        re.compile(
-            r"^(arborist\.curve_encoder\.)transformer\.layers\.(\d+)\."
-            r"self_attn\.out_proj\.(weight|bias)$"
-        ),
-        r"\1layers.\2.attn.out_proj.\3",
-    ),
-    (
-        re.compile(
-            r"^(arborist\.curve_encoder\.)transformer\.layers\.(\d+)\." r"linear1\.(weight|bias)$"
-        ),
-        r"\1layers.\2.ff.0.\3",
-    ),
-    (
-        re.compile(
-            r"^(arborist\.curve_encoder\.)transformer\.layers\.(\d+)\." r"linear2\.(weight|bias)$"
-        ),
-        r"\1layers.\2.ff.3.\3",
-    ),
-    (
-        re.compile(
-            r"^(arborist\.curve_encoder\.)transformer\.layers\.(\d+)\."
-            r"(norm[12]\.(?:weight|bias))$"
-        ),
-        r"\1layers.\2.\3",
-    ),
-)
-
-
-def arborist_kwargs_for_arm(arm: str, overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Builds the ``ArboristEncoder`` constructor kwargs for ``arm``."""
-    if arm not in ARBORIST_ARMS:
-        raise ValueError(f"Unknown Arborist arm {arm!r}; expected one of {tuple(ARBORIST_ARMS)}.")
-    pooling, n_layers = ARBORIST_ARMS[arm]
-    cfg = dict(DEFAULT_ARBORIST_KWARGS)
-    cfg.update(graph_pooling=pooling, graph_n_layers=n_layers)
-    if overrides:
-        cfg.update(overrides)
-    return cfg
-
-
-def _remap_arborist_key(key: str) -> str:
-    """Maps pre-refactor nn.MultiheadAttention / TransformerEncoder keys."""
-    for pattern, repl in _LEGACY_CURVE_PATTERNS:
-        new_key, count = pattern.subn(repl, key)
-        if count:
-            return new_key
-    if key.endswith(".attn.in_proj_weight"):
-        return key[: -len("in_proj_weight")] + "qkv.weight"
-    if key.endswith(".attn.in_proj_bias"):
-        return key[: -len("in_proj_bias")] + "qkv.bias"
-    return key
+from .morphology import arborist_kwargs_for_arm, load_arborist_weights
+from .vision_models import DEFAULT_INPUT_SHAPE, ResNet3D18
 
 
 class MultimodalResNetArborist(nn.Module):
@@ -209,8 +123,7 @@ class MultimodalResNetArborist(nn.Module):
         """Freezes or unfreezes unimodal backbones while preserving BN eval."""
         self._backbones_frozen = frozen
         for module in self._backbone_modules():
-            for param in module.parameters():
-                param.requires_grad = not frozen
+            module.requires_grad_(not frozen)
         if frozen:
             self.vision.eval()
             self.arborist.eval()
@@ -249,18 +162,7 @@ class MultimodalResNetArborist(nn.Module):
             )
 
         if morph_state is not None:
-            arb_sd: dict[str, torch.Tensor] = {}
-            head_sd: dict[str, torch.Tensor] = {}
-            for key, tensor in morph_state.items():
-                if key.startswith("head."):
-                    head_sd[key[len("head.") :]] = tensor
-                    continue
-                stripped = key[len("encoder.") :] if key.startswith("encoder.") else key
-                if stripped.startswith("arborist.graph_transformer.broadcast."):
-                    continue
-                arb_sd[_remap_arborist_key(stripped)] = tensor
-            self.arborist.load_state_dict(arb_sd, strict=True)
-            self.tree_head.load_state_dict(head_sd, strict=True)
+            load_arborist_weights(self.arborist, self.tree_head, morph_state)
 
     def _apply_modality_dropout(
         self, z_img: torch.Tensor, z_tree: torch.Tensor
@@ -284,6 +186,7 @@ class MultimodalResNetArborist(nn.Module):
             logit_img = self.img_head(img_in)
             logit_tree = self.tree_head(h_tree)
 
+            # Learn a correction to the two unimodal logits.
             z_img = self.img_norm(self.vision_proj(h_img))
             z_tree = self.tree_norm(h_tree)
             z_img, z_tree = self._apply_modality_dropout(z_img, z_tree)

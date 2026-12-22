@@ -8,8 +8,12 @@ import pytest
 import torch
 
 from arborist_experiments.tasks.merge_detection import models, packs, train
-from arborist_experiments.tasks.merge_detection.augmentations import prepare_eval_patch
-from arborist_experiments.tasks.merge_detection.batches import batches
+from neuron_proofreader.machine_learning.patch_transforms import (
+    AdaptiveAsinh,
+    IntensityAugmentation,
+    PatchTransform,
+)
+from arborist_experiments.tasks.merge_detection.batches import batches, sample_sites
 from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
 from arborist_experiments.tasks.merge_detection.vision_models import ResNet3D18
 
@@ -31,11 +35,36 @@ def _stage(root, name):
 
 def test_adaptive_asinh_ignores_mask_and_zeros():
     raw = np.array([0, 2, 6, 10], dtype=np.uint16).reshape(1, 2, 2)
-    a = prepare_eval_patch(raw, np.zeros_like(raw), raw.shape)
-    b = prepare_eval_patch(raw, np.ones_like(raw), raw.shape)
+    transform = PatchTransform(raw.shape)
+    a = transform(raw, np.zeros_like(raw))
+    b = transform(raw, np.ones_like(raw))
     np.testing.assert_allclose(a[0], np.arcsinh((raw.astype(float) - 6) / (4 * 3.2)), rtol=1e-6)
     np.testing.assert_array_equal(a[0], b[0])
     np.testing.assert_array_equal(b[1], 1)
+
+
+def test_spatial_augmentation_keeps_channels_aligned():
+    # Disable photometric changes to isolate the sampled geometric view.
+    no_noise = IntensityAugmentation(
+        offset_jitter=0, scale_jitter=0, bias_field_max=0, noise_std_max=0, blur_prob=0
+    )
+    transform = PatchTransform((6, 8, 8), intensity=AdaptiveAsinh(no_noise, z_dropout_prob=0))
+    mask = np.random.default_rng(1).random((10, 12, 12)) < 0.25
+    raw = np.where(mask, 20, 10).astype(np.uint16)
+    image, transformed_mask = transform(raw, mask, np.random.default_rng(7))
+    np.testing.assert_array_equal(image > 0, transformed_mask)
+    np.testing.assert_array_equal(raw, np.where(mask, 20, 10))
+
+
+def test_patch_augmentation_replays_from_seed_and_preserves_mask():
+    raw = np.arange(12**3, dtype=np.uint16).reshape((12,) * 3)
+    mask = np.ones_like(raw)
+    transform = PatchTransform((8, 8, 8), intensity=AdaptiveAsinh(z_dropout_prob=1))
+    patch = transform(raw, mask, np.random.default_rng(0))
+    np.testing.assert_array_equal(patch, transform(raw, mask, np.random.default_rng(0)))
+    assert np.any(np.all(patch[0] == 0, axis=(1, 2)))
+    np.testing.assert_array_equal(patch[1], 1)
+    np.testing.assert_array_equal(AdaptiveAsinh()(np.zeros_like(raw)), 0)
 
 
 def test_packs_preserve_pairing_and_reject_swapped_sites(tmp_path):
@@ -59,8 +88,7 @@ def test_balanced_negative_mix_and_per_brain_cap():
     sites = (
         [{"label": 1}] * 900 + [{"label": 0}] * 500 + [{"label": 0, "is_annotated": False}] * 500
     )
-    pack = packs.Pack(sites, (1, 1, 1), (1, 1, 1), None, None)
-    chosen = pack.sample(np.random.default_rng(1))
+    chosen = sample_sites(sites, np.random.default_rng(1))
     assert len(set(chosen)) == 1000
     assert (chosen < 900).sum() == 500
     assert (chosen >= 1400).sum() == 150

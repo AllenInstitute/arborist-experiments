@@ -3,7 +3,6 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import json
-import os
 from pathlib import Path
 from typing import Any
 import zlib
@@ -11,8 +10,6 @@ import zlib
 import numpy as np
 import torch
 from arborist.data.datasets import TreeSample, build_tree_sample
-
-from .augmentations import prepare_eval_patch, prepare_train_patch
 
 TRAIN = ("653159", "715345", "730902", "750318", "751473", "794491", "802449")
 VAL = "789202"
@@ -42,29 +39,23 @@ def decode_patch(blob: bytes, window_shape: tuple[int, int, int]) -> tuple[np.nd
     return raw, mask
 
 
-def pack_paths(root: str, name: str) -> tuple[str, str]:
-    """Returns ``(<root>/<name>.bin, <root>/<name>.json)``."""
-    return os.path.join(root, f"{name}.bin"), os.path.join(root, f"{name}.json")
-
-
 def write_patch_pack(
-    root: str,
+    root: Path,
     name: str,
     window_shape: tuple[int, int, int],
     patch_shape: tuple[int, int, int],
     records: Iterable[tuple[Mapping[str, Any], bytes]],
     metadata: Mapping[str, Any] | None = None,
-) -> tuple[str, str]:
+) -> None:
     """Streams ``<name>.bin`` chunk-by-chunk, then writes ``<name>.json``."""
-    os.makedirs(root, exist_ok=True)
-    bin_path, idx_path = pack_paths(root, name)
+    root.mkdir(parents=True, exist_ok=True)
     sites: list[dict[str, Any]] = []
     offset = 0
-    with open(bin_path, "wb") as f:
+    with (root / f"{name}.bin").open("wb") as f:
         for meta, blob in records:
             nbytes = len(blob)
             f.write(blob)
-            sites.append({**dict(meta), "offset": offset, "nbytes": nbytes})
+            sites.append({**meta, "offset": offset, "nbytes": nbytes})
             offset += nbytes
 
     index = {
@@ -76,18 +67,17 @@ def write_patch_pack(
         "metadata": dict(metadata or {}),
         "sites": sites,
     }
-    with open(idx_path, "w", encoding="utf-8") as f:
-        json.dump(index, f, indent=2)
-    return bin_path, idx_path
+    (root / f"{name}.json").write_text(json.dumps(index, indent=2))
 
 
-def tree_pack_path(patch_root: str, pack_name: str, depth: int) -> str:
+def tree_pack_path(patch_root: Path, pack_name: str, depth: int) -> Path:
     """Returns ``<patch_root>/<pack_name>_trees_d<depth>.pt``."""
-    return os.path.join(patch_root, f"{pack_name}_trees_d{depth}.pt")
+    return patch_root / f"{pack_name}_trees_d{depth}.pt"
 
 
-def save_tree_pack(path: str, trees: Sequence[TreeSample], voxels: Sequence) -> None:
+def save_tree_pack(path: Path, trees: Sequence[TreeSample], voxels: Sequence) -> None:
     """Serializes ``TreeSample``s as a pure tensor dictionary (weights_only-safe)."""
+    # Pack variable-length curves and tree boundaries into flat arrays.
     curves_all: list[np.ndarray] = []
     curve_lens: list[int] = []
     tree_num_curves: list[int] = []
@@ -116,11 +106,11 @@ def save_tree_pack(path: str, trees: Sequence[TreeSample], voxels: Sequence) -> 
         "tree_num_curves": torch.tensor(tree_num_curves, dtype=torch.int32),
         "parents_flat": torch.from_numpy(np.ascontiguousarray(parents_flat)),
     }
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(payload, path)
 
 
-def load_tree_pack(path: str, sites: list[dict]) -> list[TreeSample]:
+def load_tree_pack(path: Path, sites: list[dict]) -> list[TreeSample]:
     """Loads a tensor-only tree pack written by ``save_tree_pack``."""
     payload = torch.load(path, map_location="cpu", weights_only=True)
     curves_flat = payload["curves_flat"].numpy()
@@ -128,6 +118,7 @@ def load_tree_pack(path: str, sites: list[dict]) -> list[TreeSample]:
     tree_num_curves = payload["tree_num_curves"].numpy().tolist()
     parents_flat = payload["parents_flat"].numpy().tolist()
 
+    # Validate row correspondence before rebuilding topology.
     if len(tree_num_curves) != len(sites):
         raise ValueError(f"{path}: tree and patch counts differ")
     if "voxel_zyx" in payload and payload["voxel_zyx"].tolist() != [s["voxel_zyx"] for s in sites]:
@@ -137,6 +128,7 @@ def load_tree_pack(path: str, sites: list[dict]) -> list[TreeSample]:
     ):
         raise ValueError(f"{path}: corrupt curve or topology offsets")
 
+    # Reconstruct each parent-first tree in the original patch order.
     trees: list[TreeSample] = []
     curve_cursor = 0
     row_cursor = 0
@@ -185,40 +177,9 @@ class Pack:
             trees = load_tree_pack(tree_pack_path(root, name, depth), sites)
         return cls(sites, window, shape, data, trees)
 
-    def patch(self, i: int, seed: int | None = None) -> np.ndarray:
-        """Decode one site and augment only when given a training seed."""
+    def raw_patch(self, i: int) -> tuple[np.ndarray, np.ndarray]:
+        """Decode the raw image and mask without choosing a training policy."""
         site = self.sites[i]
         offset = site["offset"]
         blob = self.data[offset : offset + site["nbytes"]]
-        raw, mask = decode_patch(blob, self.window_shape)
-        if seed is None:
-            return prepare_eval_patch(raw, mask, self.patch_shape)
-        return prepare_train_patch(raw, mask, self.patch_shape, rng=np.random.default_rng(seed))
-
-    def sample(self, rng: np.random.Generator) -> np.ndarray:
-        """Balance classes per brain, drawing 70% annotated negatives when available."""
-        pos, annotated, random = [], [], []
-        for i, site in enumerate(self.sites):
-            if site["label"] == 1:
-                pos.append(i)
-            elif site.get("is_annotated", True):
-                annotated.append(i)
-            else:
-                random.append(i)
-
-        # Cap each brain at 1,000 examples and fill shortages from the other pool.
-        n_pos = len(pos)
-        n_neg = min(n_pos, len(annotated) + len(random))
-        if n_pos + n_neg > 1000:
-            n_pos = int(n_pos * (1000 / (n_pos + n_neg)))
-            n_neg = 1000 - n_pos
-        n_ann = min(len(annotated), round(0.7 * n_neg))
-        n_rand = min(len(random), n_neg - n_ann)
-        counts = (n_pos, n_neg - n_rand, n_rand)
-        return np.concatenate(
-            [
-                rng.choice(pool, size=n, replace=False)
-                for pool, n in zip((pos, annotated, random), counts)
-                if n
-            ]
-        )
+        return decode_patch(blob, self.window_shape)

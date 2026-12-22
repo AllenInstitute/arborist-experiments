@@ -6,12 +6,8 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-import tensorstore as ts
 from neuron_proofreader.configs import GraphConfig, ImageConfig
-from neuron_proofreader.machine_learning.image_dataloader import (
-    DetectionPatchLoader,
-    TensorStoreImage,
-)
+from neuron_proofreader.machine_learning.image_dataloader import DetectionPatchLoader
 from neuron_proofreader.merge_proofreading.merge_datamodules import BrainDataset
 from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
 
@@ -26,33 +22,6 @@ from .packs import (
     tree_pack_path,
     write_patch_pack,
 )
-
-
-class LocalZarr(TensorStoreImage):
-    """Use the same centered, zero-padded reads as the cloud volume reader."""
-
-    def __init__(self, path: str):
-        self.img_path = path
-        self.img = ts.open(
-            {"driver": "zarr", "kvstore": {"driver": "file", "path": path}},
-            context=self.context,
-            read=True,
-        ).result()
-        while self.img.ndim < 5:
-            self.img = self.img[ts.newaxis, ...]
-
-
-class StagingReader(DetectionPatchLoader):
-    """Reuse the production skeleton mask, with local or cloud Zarr input."""
-
-    def __init__(self, graph, image: str):
-        config = ImageConfig(img_path=image, patch_shape=(96, 96, 96), mask_kernel_size=5)
-        if image.startswith(("gs://", "s3://")):
-            super().__init__(graph, config)
-        else:
-            self.graph = graph
-            self.config = config
-            self.img = LocalZarr(image)
 
 
 @dataclass
@@ -104,9 +73,7 @@ class Sites:
 
         def extract(item):
             node, row = item
-            voxel = self.graph.node_voxel(node)
-            raw = reader.img.read(voxel, shape)
-            mask = reader.create_mask(voxel, shape, node)
+            voxel, raw, mask = reader.read_raw_patch(node, shape)
             return {**row, "voxel_zyx": list(map(int, voxel))}, encode_patch(raw, mask)
 
         # Bound decoded patch memory independently of the number of sites.
@@ -120,7 +87,8 @@ class Sites:
             raise ValueError(f"{name}: no sites to stage")
         shape = (96, 96, 96)
         window = (106, 106, 106) if name in TRAIN else shape
-        reader = StagingReader(self.graph, image)
+        config = ImageConfig(img_path=image, patch_shape=shape, mask_kernel_size=5)
+        reader = DetectionPatchLoader(self.graph, config)
         write_patch_pack(root, name, window, shape, self.records(reader, window), self.metadata)
 
         # Each tree starts at the very same node as its image. No second snap.

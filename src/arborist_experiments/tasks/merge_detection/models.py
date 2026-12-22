@@ -1,30 +1,13 @@
-"""Construct and reload models without importing unrelated baseline packages."""
+"""Warm-start fusion or reconstruct a complete detector from its checkpoint."""
 
 from pathlib import Path
 
-from arborist.models.arborist import ArboristEncoder
 import torch
 from torch import nn
 
-from .multimodal import (
-    MultimodalResNetArborist,
-    arborist_kwargs_for_arm,
-    build_multimodal_from_config,
-)
+from .morphology import ArboristClassifier, arborist_kwargs_for_arm
+from .multimodal import MultimodalResNetArborist, build_multimodal_from_config
 from .vision_models import build_vision_model_from_config
-
-
-class ArboristClassifier(nn.Module):
-    """Morphology-only control with the same linear readout used for fusion."""
-
-    def __init__(self, arborist: dict):
-        super().__init__()
-        self.encoder = ArboristEncoder(**arborist)
-        self.head = nn.Linear(self.encoder.embed_dim, 1)
-        self.config = {"model_type": "GraphOnly", "arborist": self.encoder.config}
-
-    def forward(self, trees):
-        return self.head(self.encoder(trees))
 
 
 def warm_start(
