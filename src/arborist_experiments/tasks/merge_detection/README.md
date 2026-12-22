@@ -65,7 +65,7 @@ Each pack comprises `<name>.json` (site index), `<name>.bin` (compressed raw uin
 | Stage | Maximum epochs | Patience | Peak learning rate |
 |---|---:|---:|---:|
 | ResNet-3D or other vision model | 120 | 35 | 0.0001 |
-| Arborist | 200 | 50 | 0.0001 |
+| Arborist | 120 | 50 | 0.0001 |
 | Multimodal | 60 | 25 | 0.0001 fusion, 0.00001 backbones |
 
 - Training uses balanced classes, up to 1,000 examples per brain per epoch, targeting 70% annotated negatives. Use batch size 16, AdamW, five warmup epochs, cosine decay and gradient clipping at 5. `--batch-size` and `--epochs` override defaults for smaller runs.

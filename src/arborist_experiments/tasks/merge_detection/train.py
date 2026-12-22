@@ -37,7 +37,9 @@ class Run:
     @property
     def schedule(self) -> tuple[int, int]:
         """Maximum epochs and early stopping patience."""
-        return {"arborist": (200, 50), "multimodal": (60, 25)}.get(self.model, (120, 35))
+        if self.model == "multimodal":
+            return 60, 25
+        return 120, 50 if self.model == "arborist" else 35
 
     def initialize(self, parents: list[Path], shape: tuple) -> nn.Module:
         if self.model == "multimodal":
