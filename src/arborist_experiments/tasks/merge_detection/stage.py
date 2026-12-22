@@ -123,10 +123,7 @@ def main(argv=None):
             sites = Sites(*benchmark_sites(directory))
         else:
             sites = Sites.curated(name, directory)
-        img = spec["image"]
-        if not img.startswith(("s3://", "gs://")):
-            img = str((args.manifest.parent / img).resolve())
-        sites.save(args.packs, name, img, args.depths)
+        sites.save(args.packs, name, spec["image"], args.depths)
         del sites
 
 

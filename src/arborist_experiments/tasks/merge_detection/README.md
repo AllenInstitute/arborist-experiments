@@ -46,19 +46,19 @@ The software does **not** include images, annotations, benchmark answers or pret
 | Validation | `789202` |
 | Sparse IT2 benchmark | `794495_unet_it2_sparse` |
 
-Create `manifest.json` outside the repository, with one entry per brain. Each `directory` points **directly** at a segmentation directory or IT2 root. `image` points at the **scale-0 array** (not the pyramid root) of the original intensity Zarr v2 volume. Local paths are relative to the manifest; `s3://` and `gs://` paths use the public proofreader's TensorStore reader. Spatial axes are ZYX, with any leading time/channel indices set to zero. SWCs are in world XYZ microns; the XYZ voxel size is `(0.748, 0.748, 1.0)` µm.
+Create `manifest.json` outside the repository, with one entry per brain. Each `directory` points **directly** at a segmentation directory or IT2 root. `image` points at the **scale-0 array** (not the pyramid root) of the original intensity Zarr v2 volume. `directory` is relative to the manifest. For `image`, use an `s3://` or `gs://` URI and replace `your-bucket` with your bucket name. Spatial axes are ZYX, with any leading time/channel indices set to zero. SWCs are in world XYZ microns; the XYZ voxel size is `(0.748, 0.748, 1.0)` µm.
 
 ```json
 {
-  "653159": {"directory": "curated/653159/segmentation", "image": "images/653159.zarr/0"},
-  "715345": {"directory": "curated/715345/segmentation", "image": "images/715345.zarr/0"},
-  "730902": {"directory": "curated/730902/segmentation", "image": "images/730902.zarr/0"},
-  "750318": {"directory": "curated/750318/segmentation", "image": "images/750318.zarr/0"},
-  "751473": {"directory": "curated/751473/segmentation", "image": "images/751473.zarr/0"},
-  "794491": {"directory": "curated/794491/segmentation", "image": "images/794491.zarr/0"},
-  "802449": {"directory": "curated/802449/segmentation", "image": "images/802449.zarr/0"},
-  "789202": {"directory": "curated/789202/segmentation", "image": "images/789202.zarr/0"},
-  "794495_unet_it2_sparse": {"directory": "it2", "image": "images/794495.zarr/0"}
+  "653159": {"directory": "curated/653159/segmentation", "image": "s3://your-bucket/images/653159.zarr/0"},
+  "715345": {"directory": "curated/715345/segmentation", "image": "s3://your-bucket/images/715345.zarr/0"},
+  "730902": {"directory": "curated/730902/segmentation", "image": "s3://your-bucket/images/730902.zarr/0"},
+  "750318": {"directory": "curated/750318/segmentation", "image": "s3://your-bucket/images/750318.zarr/0"},
+  "751473": {"directory": "curated/751473/segmentation", "image": "s3://your-bucket/images/751473.zarr/0"},
+  "794491": {"directory": "curated/794491/segmentation", "image": "s3://your-bucket/images/794491.zarr/0"},
+  "802449": {"directory": "curated/802449/segmentation", "image": "s3://your-bucket/images/802449.zarr/0"},
+  "789202": {"directory": "curated/789202/segmentation", "image": "s3://your-bucket/images/789202.zarr/0"},
+  "794495_unet_it2_sparse": {"directory": "it2", "image": "s3://your-bucket/images/794495.zarr/0"}
 }
 ```
 
