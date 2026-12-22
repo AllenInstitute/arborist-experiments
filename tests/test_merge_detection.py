@@ -16,7 +16,9 @@ from neuron_proofreader.machine_learning.patch_transforms import (
 from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
 from arborist_experiments.tasks.merge_detection.batches import batches
 from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
-from arborist_experiments.tasks.merge_detection.vision_models import ResNet3D18
+from neuron_proofreader.models.resnet3d import ResNet3D18
+from neuron_proofreader.models.vision_models import CNN3D
+from arborist_experiments.tasks.merge_detection.multimodal import MultimodalArborist
 
 
 def _trees():
@@ -118,6 +120,17 @@ def test_fusion_starts_at_mean_logit_and_freezes_batch_norm(tmp_path, arm):
     assert all(p.requires_grad for p in fusion.parameters())
 
 
+def test_fusion_accepts_another_proofreader_encoder(tmp_path):
+    vision = CNN3D((2, 16, 16, 16), base_channels=4, depth=3, use_output_head=False)
+    model = MultimodalArborist(vision).eval()
+    path = tmp_path / "fusion.pth"
+    torch.save({"state_dict": model.state_dict(), "config": model.config}, path)
+    restored, _ = models.load_model(path, vision_factory=lambda cfg: CNN3D(**cfg))
+    img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
+    with torch.no_grad():
+        torch.testing.assert_close(restored(img, trees), model(img, trees))
+
+
 def test_it2_realigns_existing_packs_by_fragment_and_position():
     rows = [{"swc_id": name, "xyz": [1, 2, 3]} for name in ("a", "b")]
     neurons = {"one": {"indices": [0], "gt_xyz": []}, "two": {"indices": [1, 0], "gt_xyz": []}}
@@ -150,8 +163,8 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(
         train,
-        "build_vision_model",
-        lambda name, input_shape: ResNet3D18(
+        "ResNet3D18",
+        lambda input_shape: ResNet3D18(
             input_shape=input_shape, channels=(4, 8, 16, 32), layers=(1, 1, 1, 1)
         ),
     )

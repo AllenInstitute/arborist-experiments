@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import random
 
+from neuron_proofreader.models.resnet3d import ResNet3D18
 import numpy as np
 import torch
 
@@ -14,7 +15,6 @@ from .models import warm_start
 from .morphology import ARBORIST_ARMS, ArboristClassifier, arborist_kwargs_for_arm
 from .packs import TRAIN, VAL, tree_pack_path
 from .training import Run, fit
-from .vision_models import VISION_MODEL_TYPES, build_vision_model
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
         )
     if run.model == "arborist":
         return ArboristClassifier(arborist_kwargs_for_arm(run.arm))
-    return build_vision_model(run.model, input_shape=(2, *shape))
+    return ResNet3D18(input_shape=(2, *shape))
 
 
 def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
@@ -49,7 +49,7 @@ def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
         "validation": VAL,
         "pretrained": [str(p.resolve()) for p in parents],
     }
-    if run.model not in VISION_MODEL_TYPES:
+    if run.model != "resnet3d":
         config.update(arm=run.arm, depth=run.depth)
     return config
 
@@ -122,7 +122,7 @@ def parse_args(argv=None):
     parser.add_argument("--packs", type=Path, required=True, help="Staged patch and tree directory")
     parser.add_argument("--output", type=Path, required=True, help="Root for all training stages")
     parser.add_argument(
-        "--model", default="multimodal", choices=("multimodal", "arborist", *VISION_MODEL_TYPES)
+        "--model", default="multimodal", choices=("multimodal", "arborist", "resnet3d")
     )
     parser.add_argument("--arm", default="flat5", choices=tuple(ARBORIST_ARMS))
     parser.add_argument("--depth", default=256, type=int, help="Tree radius in microns")

@@ -1,72 +1,40 @@
-"""Residual multimodal merge detector fusing a 3D ResNet-18 patch encoder with an
-Arborist morphology encoder, with unimodal residual heads, zero-initialized
-bilinear cross-modal interaction, modality dropout, and pretrained encoder
-warm-starting.
-"""
+"""Residual fusion of an image embedding and Arborist morphology."""
 
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
-import torch
-import torch.nn as nn
-
 from arborist.models.arborist import ArboristEncoder
+import torch
+from torch import nn
 
-from .morphology import arborist_kwargs_for_arm, load_arborist_weights
-from .vision_models import DEFAULT_INPUT_SHAPE, ResNet3D18
+from .morphology import arborist_kwargs_for_arm
 
 
-class MultimodalResNetArborist(nn.Module):
-    """
-    Residual multimodal merge detector fusing 3D ResNet-18 and Arborist:
+class MultimodalArborist(nn.Module):
+    """Combine two unimodal logits with a learned cross-modal correction.
 
-        logit = w_img * logit_img + w_tree * logit_tree
-                + fusion_head([z_img, z_tree, z_img * z_tree])
+    The supplied headless vision module maps an image batch to (B, feature_dim)
+    and exposes feature_dim and a serializable config. It owns all image feature
+    extraction. The two linear readouts and the residual fusion head live here.
 
-    When initialized from pretrained unimodal checkpoints, the zero-initialized
-    residual MLP starts at the exact 0.5 / 0.5 logit blend and learns
-    cross-modal corrections while auxiliary unimodal losses and modality
-    dropout prevent vision dominance.
-
-    Parameters
-    ----------
-    input_shape : Sequence[int], optional
-        Image patch shape (C, D, H, W). Default is (2, 96, 96, 96).
-    dropout : float, optional
-        Dropout probability. Default is 0.1.
-    modality_dropout : float, optional
-        Per-sample probability of masking one modality in the cross-modal MLP.
-        Default is 0.2.
-    resnet_channels : Sequence[int], optional
-        Channel widths for the 4 ResNet-3D stages.
-    resnet_layers : Sequence[int], optional
-        Block counts per ResNet-3D stage.
-    arborist_kwargs : Mapping[str, Any], optional
-        Forwarded to ``ArboristEncoder``. Defaults to the ``flat5`` arm.
+    With pretrained readouts the initial prediction is exactly the mean logit:
+    the last layer of the residual MLP starts at zero.
     """
 
     modality = "image_graph"
 
     def __init__(
         self,
-        input_shape: Sequence[int] = DEFAULT_INPUT_SHAPE,
+        vision: nn.Module,
         dropout: float = 0.1,
         modality_dropout: float = 0.2,
-        resnet_channels: Sequence[int] = (64, 128, 256, 512),
-        resnet_layers: Sequence[int] = (2, 2, 2, 2),
         arborist_kwargs: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__()
         arb_cfg = dict(arborist_kwargs or arborist_kwargs_for_arm("flat5"))
 
-        # Unimodal encoders and linear readouts (for residual fusion + aux loss)
-        self.vision = ResNet3D18(
-            input_shape=input_shape,
-            channels=resnet_channels,
-            layers=resnet_layers,
-            dropout=dropout,
-            include_head=False,
-        )
+        # Keep one readout per modality for initialization and auxiliary loss.
+        self.vision = vision
         self.img_head = nn.Linear(self.vision.feature_dim, 1)
         self.arborist = ArboristEncoder(**arb_cfg)
         self.tree_head = nn.Linear(self.arborist.embed_dim, 1)
@@ -95,12 +63,10 @@ class MultimodalResNetArborist(nn.Module):
         self.modality_dropout = float(modality_dropout)
         self._backbones_frozen = False
         self.config = {
-            "model_type": "multimodal_resnet3d_arborist_v2",
-            "input_shape": list(input_shape),
+            "model_type": "multimodal_arborist",
+            "vision": dict(vision.config),
             "dropout": float(dropout),
             "modality_dropout": float(modality_dropout),
-            "resnet_channels": list(resnet_channels),
-            "resnet_layers": list(resnet_layers),
             "arborist_kwargs": dict(self.arborist.config),
         }
 
@@ -135,34 +101,6 @@ class MultimodalResNetArborist(nn.Module):
             self.vision.eval()
             self.arborist.eval()
         return self
-
-    def load_pretrained_encoders(
-        self,
-        vision_state: Mapping[str, torch.Tensor] | None = None,
-        morph_state: Mapping[str, torch.Tensor] | None = None,
-    ) -> None:
-        """
-        Loads pretrained ResNet-3D and Arborist checkpoints into both branches.
-
-        Parameters
-        ----------
-        vision_state : Mapping[str, torch.Tensor], optional
-            ``state_dict`` from a ``ResNet3D18`` checkpoint.
-        morph_state : Mapping[str, torch.Tensor], optional
-            ``state_dict`` from an Arborist classifier checkpoint.
-        """
-        if vision_state is not None:
-            backbone_sd = {k: v for k, v in vision_state.items() if not k.startswith("head.")}
-            self.vision.load_state_dict(backbone_sd, strict=True)
-            self.img_head.load_state_dict(
-                {
-                    "weight": vision_state["head.3.weight"],
-                    "bias": vision_state["head.3.bias"],
-                }
-            )
-
-        if morph_state is not None:
-            load_arborist_weights(self.arborist, self.tree_head, morph_state)
 
     def _apply_modality_dropout(
         self, z_img: torch.Tensor, z_tree: torch.Tensor
@@ -209,15 +147,3 @@ class MultimodalResNetArborist(nn.Module):
                 raise ValueError("tree_samples is required when x is an image tensor.")
             img, trees = x, tree_samples
         return self.forward_with_aux(img, trees)[0]
-
-
-def build_multimodal_from_config(
-    config: Mapping[str, Any],
-) -> MultimodalResNetArborist:
-    """Reconstructs a ``MultimodalResNetArborist`` from a checkpoint config."""
-    cfg = dict(config)
-    cfg.pop("detector_type", None)
-    model_type = cfg.pop("model_type", "multimodal_resnet3d_arborist_v2")
-    if model_type != "multimodal_resnet3d_arborist_v2":
-        raise ValueError(f"Unexpected multimodal model_type: {model_type!r}")
-    return MultimodalResNetArborist(**cfg)

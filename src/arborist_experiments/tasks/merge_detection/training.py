@@ -10,8 +10,7 @@ import torch
 from torch import nn
 
 from .batches import Batch, batches
-from .multimodal import MultimodalResNetArborist
-from .vision_models import VISION_MODEL_TYPES
+from .multimodal import MultimodalArborist
 
 
 @dataclass(frozen=True)
@@ -25,7 +24,7 @@ class Run:
 
     @property
     def name(self) -> str:
-        if self.model in VISION_MODEL_TYPES:
+        if self.model == "resnet3d":
             return f"{self.model}_s{self.seed}"
         prefix = "resnet3d_" if self.model == "multimodal" else ""
         return f"{prefix}{self.arm}_d{self.depth}_s{self.seed}"
@@ -68,7 +67,7 @@ def autocast(device: str):
 def training_loss(model: nn.Module, batch: Batch, frozen: bool) -> torch.Tensor:
     """Use auxiliary branch losses only while fine-tuning both backbones."""
     bce = nn.functional.binary_cross_entropy_with_logits
-    if not isinstance(model, MultimodalResNetArborist):
+    if not isinstance(model, MultimodalArborist):
         return bce(model(*batch.inputs).float(), batch.labels)
 
     fused, vision, tree = model.forward_with_aux(*batch.inputs)

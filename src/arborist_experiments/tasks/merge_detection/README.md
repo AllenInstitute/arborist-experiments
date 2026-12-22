@@ -9,7 +9,7 @@ uv sync --python 3.11
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge
 ```
 
-Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms` and `merge_proofreading.merge_sites`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
+Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms`, `merge_proofreading.merge_sites` and `models.resnet3d`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
 
 The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then [the residual fusion model](multimodal.py). It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
 
@@ -28,11 +28,14 @@ These roots must contain `resnet3d_s0/best.pth` and `flat5_d256_s0/best.pth`, re
 |---|---|
 | Select the model, seed and pretrained checkpoints | [train.py](train.py) |
 | Change the residual fusion or freezing behavior | [multimodal.py](multimodal.py) |
-| Change the Arborist arms or vision backbones | [morphology.py](morphology.py), [vision_models](vision_models/) |
+| Change the Arborist arms | [morphology.py](morphology.py) |
+| Change the image encoder | `neuron_proofreader.models.resnet3d.ResNet3D18` |
 | Load a trained detector or warm-start fusion | [models.py](models.py) |
 | Change the schedule, loss or checkpoint criteria | [training.py](training.py) |
 | Stage sites, store raw data or assemble minibatches | [stage.py](stage.py), [packs.py](packs.py), [batches.py](batches.py) |
 | Change spatial matching or reporting | [it2.py](it2.py), [evaluate.py](evaluate.py) |
+
+The reference CLI uses `ResNet3D18` from **neuron-proofreader**. In Python, `MultimodalArborist(vision)` accepts any headless image encoder with a `feature_dim`, a serializable `config` and an output of shape `(batch, feature_dim)`. For a custom encoder, pass `vision_factory` to `load_model` to reconstruct it from that config. Existing ResNet and fused ResNet–Arborist checkpoints remain loadable.
 
 Image reads, skeleton masks, paired patch transforms and class sampling live in **neuron-proofreader**. The experiment chooses the patch size, sampling budget and splits. The pack format stores raw windows, so changing augmentation does not require staging them again.
 
@@ -78,7 +81,7 @@ Each pack comprises `<name>.json` (site index), `<name>.bin` (compressed raw uin
 
 | Stage | Maximum epochs | Patience | Peak learning rate |
 |---|---:|---:|---:|
-| ResNet-3D or other vision model | 120 | 35 | 0.0001 |
+| ResNet-3D | 120 | 35 | 0.0001 |
 | Arborist | 120 | 50 | 0.0001 |
 | Multimodal | 60 | 25 | 0.0001 fusion, 0.00001 backbones |
 
@@ -96,7 +99,7 @@ uv run train-multimodal-arborist --packs /data/packs --output /results/merge --s
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge \
   --arm subtree --depth 128 --seeds 0 1 2
 
-# Individual controls: arborist, cnn3d, resnet3d, convnext3d, vit3d, swin3d.
+# Individual controls: arborist or resnet3d.
 uv run python -m arborist_experiments.tasks.merge_detection.train \
   --model arborist --packs /data/packs --output /results/merge --seeds 0 1 2
 ```
