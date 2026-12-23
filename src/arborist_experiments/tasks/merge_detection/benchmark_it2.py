@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import KDTree
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-TRACE_RADIUS_UM = 10.0
+OVERLAP_RADIUS_UM = 10.0
 MATCH_RADIUS_UM = 25.0
 NMS_RADIUS_UM = 8.0
 
@@ -50,7 +50,7 @@ def benchmark_sites(directory: Path):
     sites = [
         {"swc_id": graph.node_swc_id(node), "xyz": graph.node_xyz[node].tolist()} for node in roots
     ]
-    return graph, roots, sites, {"neurons": neurons, "trace_radius_um": TRACE_RADIUS_UM}
+    return graph, roots, sites, {"neurons": neurons, "overlap_radius_um": OVERLAP_RADIUS_UM}
 
 
 def _load_ground_truth(path: Path) -> dict:
@@ -108,7 +108,7 @@ def _candidate_nodes(graph, branches_by_swc: dict, fragment_ids: list[str], trac
     if not nodes or not len(trace_xyz):
         return []
     distances, _ = KDTree(trace_xyz).query(graph.node_xyz[nodes])
-    return [node for node, distance in zip(nodes, distances) if distance <= TRACE_RADIUS_UM]
+    return [node for node, distance in zip(nodes, distances) if distance <= OVERLAP_RADIUS_UM]
 
 
 def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> dict:

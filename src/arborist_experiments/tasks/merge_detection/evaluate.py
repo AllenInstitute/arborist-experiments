@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .benchmark_it2 import TRACE_RADIUS_UM, align_neurons, benchmark_sites, evaluate_it2
+from .benchmark_it2 import OVERLAP_RADIUS_UM, align_neurons, benchmark_sites, evaluate_it2
 from .experiment import BENCHMARK, MODALITIES
 
 GROUP_KEYS = ["model", "arm", "depth", "tag"]
@@ -27,8 +27,8 @@ def load_neurons(packs: Path, benchmark_dir: Path | None) -> dict:
     metadata = index["metadata"]
     if "neurons" not in metadata:
         raise ValueError("Provide --benchmark-dir for an IT2 pack without neuron metadata")
-    if metadata.get("trace_radius_um") != TRACE_RADIUS_UM:
-        raise ValueError(f"Restage {BENCHMARK} with a {TRACE_RADIUS_UM:g} µm trace radius")
+    if metadata.get("overlap_radius_um") != OVERLAP_RADIUS_UM:
+        raise ValueError(f"Restage {BENCHMARK} with a {OVERLAP_RADIUS_UM:g} µm overlap radius")
     return metadata["neurons"]
 
 
