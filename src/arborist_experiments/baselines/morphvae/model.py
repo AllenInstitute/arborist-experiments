@@ -180,20 +180,20 @@ class MorphVAE(nn.Module):
             Shape (W, L, 3) the same walks, tip first.
         mask : torch.Tensor
             Shape (W, L) bool, True at padding.
-        tree_idx : torch.Tensor
+        tree_idxs : torch.Tensor
             Shape (W,) index of the tree each walk belongs to.
         """
-        paths, tree_idx = [], []
+        paths, tree_idxs = [], []
         for i, tree_sample in enumerate(tree_samples):
             paths_i = walks(tree_sample, self.walk_length)
             if len(paths_i) > self.n_walks:
                 paths_i = random.sample(paths_i, self.n_walks)
             paths.extend(p / self.unit for p in paths_i)
-            tree_idx.extend([i] * len(paths_i))
+            tree_idxs.extend([i] * len(paths_i))
         device = self.to_latent.weight.device
         trg, mask = collate_curves(paths, device=device)
         src, _ = collate_curves([p[::-1] for p in paths], device=device)
-        return trg, src, mask, torch.tensor(tree_idx, device=device)
+        return trg, src, mask, torch.tensor(tree_idxs, device=device)
 
     def encode(self, src, mask):
         """
@@ -289,11 +289,11 @@ class MorphVAE(nn.Module):
             Shape (B, latent_dim).
         """
         with torch.amp.autocast("cuda", enabled=False):
-            _, src, mask, tree_idx = self.collate(tree_samples)
+            _, src, mask, tree_idxs = self.collate(tree_samples)
             z = self.encode(src, mask)
             pooled = z.new_zeros(len(tree_samples), z.shape[1])
-            idx = tree_idx[:, None].expand_as(z)
-            return pooled.scatter_reduce(0, idx, z, "amax", include_self=False)
+            idxs = tree_idxs[:, None].expand_as(z)
+            return pooled.scatter_reduce(0, idxs, z, "amax", include_self=False)
 
     def save(self, path):
         torch.save({"config": self.config, "state_dict": self.state_dict()}, path)
