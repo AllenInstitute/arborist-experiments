@@ -15,11 +15,8 @@ import torch
 
 from neuron_proofreader.models.encoders import VisionEncoder
 
-from arborist_experiments.tasks.merge_proofreading.detectors import (
-    HeuristicMergeDetector,
-    LearnedMergeDetector,
-)
-from arborist_experiments.tasks.merge_proofreading.factory import GraphEncoderFactory
+from .detectors import HeuristicMergeDetector, LearnedMergeDetector
+from .factory import GraphEncoderFactory
 
 
 def resolve(qualname):
@@ -36,6 +33,9 @@ def resolve(qualname):
     object
     """
     module, _, name = qualname.rpartition(".")
+    # Older checkpoints store the detector's original import path.
+    if module == "arborist_experiments.tasks.merge_proofreading.detectors":
+        module = f"{__package__}.detectors"
     return getattr(importlib.import_module(module), name)
 
 

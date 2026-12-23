@@ -17,11 +17,9 @@ from arborist_experiments.baselines.graphdino.pretrain import (
     learning_rate,
     pretrain,
 )
-from arborist_experiments.tasks.merge_proofreading import (
-    GraphEncoderFactory,
-    LearnedMergeDetector,
-    build_detector,
-)
+from arborist_experiments.tasks.merge_detection.detectors import LearnedMergeDetector
+from arborist_experiments.tasks.merge_detection.factory import GraphEncoderFactory
+from arborist_experiments.tasks.merge_detection.registry import build_detector
 
 
 def make_tree_sample(n_pts=30, seed=0):
