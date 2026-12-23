@@ -1,14 +1,20 @@
-"""Select sparse IT2 candidates and record annotated merges by neuron."""
+"""Sparse IT2: score each candidate once, then match detections per neuron."""
 
 import ast
 from collections import defaultdict
 import csv
+from dataclasses import dataclass
+from itertools import chain
 import json
 from pathlib import Path
 
+import numpy as np
 from scipy.spatial import KDTree
+from sklearn.metrics import average_precision_score, roc_auc_score
 
 DIST_TO_TRACE_UM = 10.0
+ANNOTATION_MATCH_RADIUS_UM = 25.0
+NMS_RADIUS_UM = 8.0
 
 
 # --- Candidate selection ---
@@ -105,3 +111,154 @@ def _candidate_nodes(graph, branches_by_swc: dict, fragment_ids: list[str], trac
         return []
     dists, _ = KDTree(trace_xyz).query(graph.node_xyz[nodes])
     return [node for node, dist in zip(nodes, dists) if dist <= DIST_TO_TRACE_UM]
+
+
+def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> dict:
+    """Map reference indices to the pack by fragment and rounded position."""
+
+    def site_key(site):
+        return site["swc_id"], tuple(round(float(coord), 2) for coord in site["xyz"])
+
+    # Require a one-to-one match before reordering any neuron.
+    idx_by_site = {site_key(site): i for i, site in enumerate(sites)}
+    reference_keys = [site_key(site) for site in reference]
+    if (
+        len(idx_by_site) != len(sites)
+        or len(reference) != len(sites)
+        or set(reference_keys) != idx_by_site.keys()
+    ):
+        raise ValueError("IT2 candidates differ from the pack; restage the benchmark")
+
+    reference_to_pack = [idx_by_site[key] for key in reference_keys]
+    aligned = {}
+    for neuron_id, neuron in neurons.items():
+        idxs = [reference_to_pack[i] for i in neuron["indices"]]
+        aligned[neuron_id] = {"gt_xyz": neuron["gt_xyz"], "indices": idxs}
+    return aligned
+
+
+# --- Per-neuron spatial matching ---
+@dataclass
+class Neuron:
+    """All candidates for ranking, plus post-suppression scores for counting."""
+
+    labels: np.ndarray
+    scores: np.ndarray
+    gt_scores: np.ndarray
+    false_scores: np.ndarray
+    reachable: int
+
+    @classmethod
+    def score(cls, xyz, scores, gt) -> "Neuron":
+        """Label candidates before suppression and count each annotation at most once."""
+        # A candidate is positive for AUC if it is close to any annotated merge.
+        site_kdtree = KDTree(xyz)
+        gt_xyz = np.asarray(gt, dtype=float).reshape(-1, 3)
+        matches = site_kdtree.query_ball_point(gt_xyz, ANNOTATION_MATCH_RADIUS_UM)
+        labels = np.bincount(list(chain.from_iterable(matches)), minlength=len(xyz)) > 0
+
+        # Reachability is measured before suppression. Only surviving scores count as hits.
+        kept = _nms(site_kdtree, scores)
+        kept_scores = np.where(kept, scores, -np.inf)
+        return cls(
+            labels=labels,
+            scores=scores,
+            gt_scores=np.array([kept_scores[idxs].max(initial=-np.inf) for idxs in matches]),
+            false_scores=scores[kept & ~labels],
+            reachable=sum(bool(idxs) for idxs in matches),
+        )
+
+
+def _nms(site_kdtree: KDTree, scores: np.ndarray) -> np.ndarray:
+    """Keep the highest score in each neighborhood, breaking ties by site order."""
+    nbs = site_kdtree.query_ball_tree(site_kdtree, NMS_RADIUS_UM)
+    suppressed = np.zeros(len(scores), dtype=bool)
+    kept = np.zeros(len(scores), dtype=bool)
+    for i in np.argsort(-scores, kind="stable"):
+        if suppressed[i]:
+            continue
+        kept[i] = True
+        suppressed[nbs[i]] = True
+    return kept
+
+
+# --- Benchmark metrics ---
+def evaluate_it2(
+    sites: list[dict], neurons: dict, scores: np.ndarray, thresholds: dict
+) -> list[dict]:
+    """Score candidates per neuron and pool detections across the benchmark."""
+    # Expand shared sites back to their per-neuron memberships.
+    xyz = np.asarray([site["xyz"] for site in sites], dtype=float)
+    results = []
+    for neuron in neurons.values():
+        idxs = neuron["indices"]
+        if any(i < 0 or i >= len(sites) for i in idxs):
+            raise ValueError("IT2 neuron references an invalid patch index")
+        results.append(Neuron.score(xyz[idxs], scores[idxs], neuron["gt_xyz"]))
+
+    # Rank all candidates, but count only spatially distinct detections.
+    gt_scores = np.concatenate([result.gt_scores for result in results])
+    false_scores = np.concatenate([result.false_scores for result in results])
+    reachable = sum(result.reachable for result in results)
+    metrics = dict(
+        n_neurons=len(neurons),
+        n_unique_sites=len(sites),
+        n_gt=len(gt_scores),
+        n_reach=reachable,
+        **_ranking_metrics(results),
+    )
+
+    # Reach-matched cutoffs are retrospective comparisons, not validation thresholds.
+    cutoffs = dict(thresholds)
+    for target in (95, 96):
+        cutoffs[f"reach{target}"] = _reach_threshold(gt_scores, reachable, target / 100)
+
+    threshold_metrics = []
+    for tag, threshold in cutoffs.items():
+        detections = counts(gt_scores, false_scores, reachable, threshold)
+        threshold_metrics.append(dict(metrics, tag=tag, thr=threshold, **detections))
+    return threshold_metrics
+
+
+def _ranking_metrics(results: list[Neuron]) -> dict:
+    """Compute AUCs once, independent of the reported operating points."""
+    labels = np.concatenate([result.labels for result in results])
+    scores = np.concatenate([result.scores for result in results])
+    if not labels.any() or labels.all():
+        raise ValueError("IT2 evaluation needs both positive and negative candidate rows")
+    return dict(
+        roc_auc=roc_auc_score(labels, scores),
+        pr_auc=average_precision_score(labels, scores),
+    )
+
+
+def _reach_threshold(gt_scores: np.ndarray, reachable: int, target: float) -> float:
+    """Use the benchmark's ten-step search for the highest cutoff meeting target recall."""
+    low, high = 0.0, 1.0
+    for _ in range(10):
+        cutoff = (low + high) / 2
+        recall = np.count_nonzero(gt_scores >= cutoff) / reachable
+        if recall >= target:
+            low = cutoff
+        else:
+            high = cutoff
+    return low
+
+
+def counts(
+    gt_scores: np.ndarray, false_scores: np.ndarray, reachable: int, threshold: float
+) -> dict:
+    """Report recall and F1 against both all merges and reachable merges."""
+    n_gt = len(gt_scores)
+    tp = int(np.count_nonzero(gt_scores >= threshold))
+    fp = int(np.count_nonzero(false_scores >= threshold))
+    return dict(
+        tp=tp,
+        fp=fp,
+        fn=n_gt - tp,
+        precision=tp / max(tp + fp, 1),
+        recall=tp / n_gt,
+        reach_rec=tp / reachable,
+        f1=2 * tp / (tp + fp + n_gt),
+        reach_f1=2 * tp / (tp + fp + reachable),
+    )
