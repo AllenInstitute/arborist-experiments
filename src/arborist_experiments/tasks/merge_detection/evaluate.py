@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .benchmark_it2 import align_neurons, benchmark_sites, evaluate_it2
+from .benchmark_it2 import TRACE_RADIUS_UM, align_neurons, benchmark_sites, evaluate_it2
 from .experiment import BENCHMARK, MODALITIES
 
 GROUP_KEYS = ["model", "arm", "depth", "tag"]
@@ -24,9 +24,12 @@ def load_neurons(packs: Path, benchmark_dir: Path | None) -> dict:
     if benchmark_dir is not None:
         _, _, reference_sites, metadata = benchmark_sites(benchmark_dir)
         return align_neurons(index["sites"], reference_sites, metadata["neurons"])
-    if "neurons" not in index["metadata"]:
+    metadata = index["metadata"]
+    if "neurons" not in metadata:
         raise ValueError("Provide --benchmark-dir for an IT2 pack without neuron metadata")
-    return index["metadata"]["neurons"]
+    if metadata.get("trace_radius_um") != TRACE_RADIUS_UM:
+        raise ValueError(f"Restage {BENCHMARK} with a {TRACE_RADIUS_UM:g} µm trace radius")
+    return metadata["neurons"]
 
 
 # --- Checkpoint evaluation ---
