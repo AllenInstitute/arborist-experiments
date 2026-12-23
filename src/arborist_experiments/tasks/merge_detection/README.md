@@ -45,7 +45,7 @@ model = model.to("cuda").eval()
 | Choose the data splits, model variants and epoch limits | [experiment.py](experiment.py) |
 | Change the image encoder | `neuron_proofreader.models.vision_models` (`ResNet3D18` or `CNN3D`) |
 | Load classifiers, warm-start fusion, set losses or select checkpoints | `neuron_proofreader.merge_proofreading.training` |
-| Change the optimizer, schedule or gradient update | `neuron_proofreader.machine_learning.optimization` |
+| Change the optimizer, schedule or gradient update | `neuron_proofreader.machine_learning.train` |
 | Stage the benchmark or curated sites | [stage.py](stage.py) |
 | Store raw data and assemble minibatches | `neuron_proofreader.merge_proofreading.merge_packs` |
 | Change spatial matching or reporting | [it2.py](it2.py), [evaluate.py](evaluate.py) |
