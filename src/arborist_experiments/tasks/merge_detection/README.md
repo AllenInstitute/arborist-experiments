@@ -90,7 +90,11 @@ uv run python -m arborist_experiments.tasks.merge_detection.stage \
 
 Pass `--depths 64 128 256` to stage a radius sweep in one pass, or `--brains 789202` to stage only one brain. A separate curated `794495` pack is optional and never used for fitting. Use an empty destination for a new dataset. Staging rewrites the requested packs.
 
-Each pack comprises `<name>.json` (site index), `<name>.bin` (compressed raw uint16 windows and bit-packed skeleton masks) and `<name>_trees_d256.pt` (tensor-only curves and parents). Tree and image rows use the same graph root. New tree packs record ordered ZYX voxels for alignment checks. Older tensor-only packs without voxel IDs must already be in patch order. Retain the same frozen packs for exact site identity: reparsing SWCs in parallel can change site order and sampled negatives.
+Each brain has a site index (`<name>.json`), an uncompressed NumPy array (`<name>.npy`) and one tensor-only tree file per radius (`<name>_trees_d256.pt`). Each array row pairs a uint16 image with its boolean skeleton mask. Training reads the array through a read-only memory map, so only accessed pages need to be resident in RAM. Morphology-only runs skip the array entirely.
+
+Budget **3.57 MB of local disk per 106³ training window** (about 35.7 GB per 10,000 sites) or **2.65 MB per 96³ evaluation window**, plus trees and metadata. Use local SSD storage. Staging streams the windows to disk rather than collecting the brain in RAM.
+
+If you have compressed `.bin` packs, restage image and multimodal data in a fresh directory. The tree format is unchanged. Reuse tree files only with the same sites in the same order: reparsing SWCs can change site order and sampled negatives. Tree files with ZYX coordinates are checked against the index when loaded.
 
 ## Training protocol and controls
 

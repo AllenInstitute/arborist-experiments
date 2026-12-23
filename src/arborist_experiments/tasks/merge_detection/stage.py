@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 import json
 from pathlib import Path
 
@@ -10,7 +11,6 @@ from neuron_proofreader.configs import GraphConfig, ImageConfig
 from neuron_proofreader.machine_learning.image_dataloader import DetectionPatchLoader
 from neuron_proofreader.merge_proofreading.brain_dataset import BrainDataset
 from neuron_proofreader.merge_proofreading.merge_packs import (
-    encode_patch,
     save_tree_pack,
     tree_pack_path,
     write_patch_pack,
@@ -65,19 +65,12 @@ class Sites:
         split = "train" if training else ("val" if brain == VAL else "test")
         return cls(dataset.graph, nodes, rows, {"split": split})
 
-    def records(self, reader, shape):
-        """Read raw intensity, not the proofreader's percentile-normalized patch."""
-
-        def extract(item):
-            node, row = item
-            voxel, raw, mask = reader.read_raw_patch(node, shape)
-            return {**row, "voxel_zyx": list(map(int, voxel))}, encode_patch(raw, mask)
-
-        # Bound decoded patch memory independently of the number of sites.
+    def read_patches(self, reader, shape):
+        """Stream raw windows in site order with at most 16 reads outstanding."""
+        read = partial(reader.read_raw_patch, shape=shape)
         with ThreadPoolExecutor(max_workers=4) as pool:
             for start in range(0, len(self.nodes), 16):
-                block = slice(start, start + 16)
-                yield from pool.map(extract, zip(self.nodes[block], self.rows[block], strict=True))
+                yield from pool.map(read, self.nodes[start : start + 16])
 
     def save(self, root: Path, name: str, img: str, depths: list[int]):
         if not self.nodes:
@@ -86,10 +79,11 @@ class Sites:
         window = (106, 106, 106) if name in TRAIN else shape
         config = ImageConfig(img_path=img, patch_shape=shape, mask_kernel_size=5)
         reader = DetectionPatchLoader(self.graph, config)
-        write_patch_pack(root, name, window, shape, self.records(reader, window), self.metadata)
+        voxels = write_patch_pack(
+            root, name, window, shape, self.rows, self.read_patches(reader, window), self.metadata
+        )
 
-        # Each tree starts at the very same node as its image. No second snap.
-        voxels = [self.graph.node_voxel(i) for i in self.nodes]
+        # Reuse the centers from the image reads for every tree radius.
         for depth in depths:
             trees = [
                 subgraph_to_tree_sample(self.graph.rooted_subgraph(i, depth), 0) for i in self.nodes

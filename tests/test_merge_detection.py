@@ -34,12 +34,11 @@ def _trees():
 def _stage(root, name):
     raw = np.arange(16**3, dtype=np.uint16).reshape((16,) * 3)
     voxels = [[1, 2, 3], [4, 5, 6]]
-    records = [
-        ({"label": i, "voxel_zyx": xyz}, packs.encode_patch(raw, raw % 2 == i))
-        for i, xyz in enumerate(voxels)
-    ]
-    packs.write_patch_pack(root, name, raw.shape, raw.shape, records)
-    packs.save_tree_pack(packs.tree_pack_path(root, name, 256), _trees(), voxels)
+    sites = [{"label": 0}, {"label": 1}]
+    patches = ((xyz, raw, raw % 2 == i) for i, xyz in enumerate(voxels))
+    centers = packs.write_patch_pack(root, name, raw.shape, raw.shape, sites, patches)
+    assert centers == voxels
+    packs.save_tree_pack(packs.tree_pack_path(root, name, 256), _trees(), centers)
 
 
 def test_adaptive_asinh_ignores_mask_and_zeros():
@@ -74,6 +73,36 @@ def test_patch_augmentation_replays_from_seed_and_preserves_mask():
     assert np.count_nonzero(patch[0], axis=(1, 2)).min() > 0
     np.testing.assert_array_equal(patch[1], 1)
     np.testing.assert_array_equal(AdaptiveAsinh()(np.zeros_like(raw)), 0)
+
+
+def test_raw_patches_are_read_only_views_and_graph_only_skips_them(tmp_path):
+    _stage(tmp_path, "sample")
+    pack = packs.MergePack.open(tmp_path, "sample", "image", 256)
+    assert isinstance(pack.patches, np.memmap)
+    assert not pack.patches.flags.writeable
+    img, mask = pack.patches[0]
+    assert np.shares_memory(img, pack.patches) and np.shares_memory(mask, pack.patches)
+    assert img.dtype == np.uint16 and mask.dtype == np.bool_
+    np.testing.assert_array_equal(img.ravel(), np.arange(16**3))
+    np.testing.assert_array_equal(mask, img % 2 == 0)
+    assert pack.trees is None
+
+    del img, mask, pack
+    (tmp_path / "sample.npy").unlink()
+    graph = packs.MergePack.open(tmp_path, "sample", "graph", 256)
+    assert graph.patches is None and len(graph.trees) == 2
+
+
+def test_partial_patch_write_does_not_replace_an_existing_pack(tmp_path):
+    _stage(tmp_path, "sample")
+    img = np.zeros((16, 16, 16), dtype=np.uint16)
+    sites = [{"label": 0}, {"label": 1}]
+    with pytest.raises(ValueError):
+        packs.write_patch_pack(
+            tmp_path, "sample", img.shape, img.shape, sites, [([0, 0, 0], img, img)]
+        )
+    pack = packs.MergePack.open(tmp_path, "sample", "image_graph", 256)
+    assert pack.patches[0]["img"].max() == 16**3 - 1
 
 
 def test_packs_preserve_pairing_and_reject_swapped_sites(tmp_path):
