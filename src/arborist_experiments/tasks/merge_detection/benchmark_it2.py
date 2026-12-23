@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import KDTree
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-OVERLAP_RADIUS_UM = 10.0
+DIST_TO_TRACE_UM = 10.0
 ANNOTATION_MATCH_RADIUS_UM = 25.0
 NMS_RADIUS_UM = 8.0
 
@@ -33,24 +33,24 @@ def benchmark_sites(directory: Path):
     # A shared branch point gets one pack index, even when several neurons use it.
     graph, branches_by_swc = _load_branch_points(fragments_dir / "unique_swcs.zip")
     reader = Reader(verbose=False)
-    index_by_node, neurons = {}, {}
+    idx_by_node, neurons = {}, {}
     for trace in traces:
         neuron_id = trace.stem
         trace_xyz = reader.read_swc(str(trace))["xyz"]
         nodes = _candidate_nodes(graph, branches_by_swc, fragment_ids[neuron_id], trace_xyz)
-        indices = []
+        idxs = []
         for node in nodes:
-            if node not in index_by_node:
-                index_by_node[node] = len(index_by_node)
-            indices.append(index_by_node[node])
-        neurons[neuron_id] = {"indices": indices, "gt_xyz": ground_truth[neuron_id]}
+            if node not in idx_by_node:
+                idx_by_node[node] = len(idx_by_node)
+            idxs.append(idx_by_node[node])
+        neurons[neuron_id] = {"indices": idxs, "gt_xyz": ground_truth[neuron_id]}
 
     # Keep the graph roots and site data in exactly the same order.
-    roots = list(index_by_node)
+    roots = list(idx_by_node)
     sites = [
         {"swc_id": graph.node_swc_id(node), "xyz": graph.node_xyz[node].tolist()} for node in roots
     ]
-    metadata = {"neurons": neurons, "overlap_radius_um": OVERLAP_RADIUS_UM}
+    metadata = {"neurons": neurons, "overlap_radius_um": DIST_TO_TRACE_UM}
     return graph, roots, sites, metadata
 
 
@@ -67,15 +67,15 @@ def _load_ground_truth(path: Path) -> dict:
 
 def _load_fragment_ids(directory: Path, neuron_ids: list[str]) -> dict:
     """Read the membership index or recover it from per-neuron SWC directories."""
-    index = directory / "neuron_to_swc_ids.json"
-    if index.exists():
-        return json.loads(index.read_text())
+    membership_path = directory / "neuron_to_swc_ids.json"
+    if membership_path.exists():
+        return json.loads(membership_path.read_text())
 
     fragments = {}
     for neuron_id in neuron_ids:
         swc_ids = [path.stem for path in (directory / neuron_id).glob("*.swc")]
         if not swc_ids:
-            raise ValueError(f"No fragment membership for {neuron_id}; provide {index}")
+            raise ValueError(f"No fragment membership for {neuron_id}; provide {membership_path}")
         fragments[neuron_id] = swc_ids
     return fragments
 
@@ -109,7 +109,7 @@ def _candidate_nodes(graph, branches_by_swc: dict, fragment_ids: list[str], trac
     if not nodes or not len(trace_xyz):
         return []
     distances, _ = KDTree(trace_xyz).query(graph.node_xyz[nodes])
-    return [node for node, distance in zip(nodes, distances) if distance <= OVERLAP_RADIUS_UM]
+    return [node for node, distance in zip(nodes, distances) if distance <= DIST_TO_TRACE_UM]
 
 
 def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> dict:
@@ -119,20 +119,20 @@ def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> di
         return site["swc_id"], tuple(round(float(coord), 2) for coord in site["xyz"])
 
     # Require a one-to-one match before reordering any neuron.
-    pack_index = {site_key(site): i for i, site in enumerate(sites)}
+    idx_by_site = {site_key(site): idx for idx, site in enumerate(sites)}
     reference_keys = [site_key(site) for site in reference]
     if (
-        len(pack_index) != len(sites)
+        len(idx_by_site) != len(sites)
         or len(reference) != len(sites)
-        or set(reference_keys) != pack_index.keys()
+        or set(reference_keys) != idx_by_site.keys()
     ):
         raise ValueError("IT2 candidates differ from the pack; restage the benchmark")
 
-    reference_to_pack = [pack_index[key] for key in reference_keys]
+    reference_to_pack = [idx_by_site[key] for key in reference_keys]
     aligned = {}
     for neuron_id, neuron in neurons.items():
-        indices = [reference_to_pack[i] for i in neuron["indices"]]
-        aligned[neuron_id] = {"gt_xyz": neuron["gt_xyz"], "indices": indices}
+        idxs = [reference_to_pack[idx] for idx in neuron["indices"]]
+        aligned[neuron_id] = {"gt_xyz": neuron["gt_xyz"], "indices": idxs}
     return aligned
 
 
@@ -151,35 +151,35 @@ class Neuron:
     def score(cls, xyz, scores, gt) -> "Neuron":
         """Label candidates before suppression and count each annotation at most once."""
         # A candidate is positive for AUC if it is close to any annotated merge.
-        site_tree = KDTree(xyz)
+        site_kdtree = KDTree(xyz)
         gt_xyz = np.asarray(gt, dtype=float).reshape(-1, 3)
-        matches = site_tree.query_ball_point(gt_xyz, ANNOTATION_MATCH_RADIUS_UM)
+        matches = site_kdtree.query_ball_point(gt_xyz, ANNOTATION_MATCH_RADIUS_UM)
         labels = np.zeros(len(xyz), dtype=bool)
-        for indices in matches:
-            labels[indices] = True
+        for idxs in matches:
+            labels[idxs] = True
 
         # Reachability is measured before suppression. Only surviving scores count as hits.
-        kept = _non_max_suppression(site_tree, scores)
+        kept = _nms(site_kdtree, scores)
         kept_scores = np.where(kept, scores, -np.inf)
         return cls(
             labels=labels,
             scores=scores,
-            gt_scores=np.array([kept_scores[indices].max(initial=-np.inf) for indices in matches]),
+            gt_scores=np.array([kept_scores[idxs].max(initial=-np.inf) for idxs in matches]),
             false_scores=scores[kept & ~labels],
-            reachable=sum(bool(indices) for indices in matches),
+            reachable=sum(bool(idxs) for idxs in matches),
         )
 
 
-def _non_max_suppression(site_tree: KDTree, scores: np.ndarray) -> np.ndarray:
+def _nms(site_kdtree: KDTree, scores: np.ndarray) -> np.ndarray:
     """Keep the highest score in each neighborhood, breaking ties by site order."""
-    neighbors = site_tree.query_ball_tree(site_tree, NMS_RADIUS_UM)
+    nbs = site_kdtree.query_ball_tree(site_kdtree, NMS_RADIUS_UM)
     suppressed = np.zeros(len(scores), dtype=bool)
     kept = np.zeros(len(scores), dtype=bool)
-    for index in np.argsort(-scores, kind="stable"):
-        if suppressed[index]:
+    for idx in np.argsort(-scores, kind="stable"):
+        if suppressed[idx]:
             continue
-        kept[index] = True
-        suppressed[neighbors[index]] = True
+        kept[idx] = True
+        suppressed[nbs[idx]] = True
     return kept
 
 
@@ -192,10 +192,10 @@ def evaluate_it2(
     xyz = np.asarray([site["xyz"] for site in sites], dtype=float)
     results = []
     for neuron in neurons.values():
-        indices = neuron["indices"]
-        if any(i < 0 or i >= len(sites) for i in indices):
+        idxs = neuron["indices"]
+        if any(idx < 0 or idx >= len(sites) for idx in idxs):
             raise ValueError("IT2 neuron references an invalid patch index")
-        results.append(Neuron.score(xyz[indices], scores[indices], neuron["gt_xyz"]))
+        results.append(Neuron.score(xyz[idxs], scores[idxs], neuron["gt_xyz"]))
 
     # Rank all candidates, but count only spatially distinct detections.
     gt_scores = np.concatenate([result.gt_scores for result in results])

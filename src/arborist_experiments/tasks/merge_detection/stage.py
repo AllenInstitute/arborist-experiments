@@ -2,11 +2,10 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 import json
 from pathlib import Path
-from typing import ClassVar
 
 from neuron_proofreader.configs import GraphConfig, ImageConfig
 from neuron_proofreader.fragments_graph import FragmentsGraph
@@ -54,11 +53,11 @@ class Sites:
     """Keep site data in graph-node order for both modalities.
 
     Each entry in data describes one node. Metadata describes the whole pack:
-    the curated split or the IT2 neuron annotations and overlap radius.
+    the curated split or the IT2 neuron annotations and distance cutoff.
     """
 
     # Training resamples from this pool each epoch; evaluation uses every site.
-    NEGATIVES_PER_MERGE: ClassVar[int] = 4
+    NEGATIVES_PER_MERGE: int = field(default=4, init=False)
 
     graph: FragmentsGraph
     nodes: list[int]

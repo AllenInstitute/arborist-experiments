@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from .benchmark_it2 import OVERLAP_RADIUS_UM, align_neurons, benchmark_sites, evaluate_it2
+from .benchmark_it2 import DIST_TO_TRACE_UM, align_neurons, benchmark_sites, evaluate_it2
 from .experiment import BENCHMARK, MODALITIES
 
 GROUP_KEYS = ["model", "arm", "depth", "tag"]
@@ -20,15 +20,15 @@ SUMMARY_METRICS = ["roc_auc", "pr_auc", "f1", "fp", "recall", "reach_rec", "reac
 
 def load_neurons(packs: Path, benchmark_dir: Path | None) -> dict:
     """Return neuron memberships and annotations in the staged site order."""
-    index = json.loads((packs / f"{BENCHMARK}.json").read_text())
+    pack = json.loads((packs / f"{BENCHMARK}.json").read_text())
     if benchmark_dir is not None:
         _, _, reference_sites, metadata = benchmark_sites(benchmark_dir)
-        return align_neurons(index["sites"], reference_sites, metadata["neurons"])
-    metadata = index["metadata"]
+        return align_neurons(pack["sites"], reference_sites, metadata["neurons"])
+    metadata = pack["metadata"]
     if "neurons" not in metadata:
         raise ValueError("Provide --benchmark-dir for an IT2 pack without neuron metadata")
-    if metadata.get("overlap_radius_um") != OVERLAP_RADIUS_UM:
-        raise ValueError(f"Restage {BENCHMARK} with a {OVERLAP_RADIUS_UM:g} µm overlap radius")
+    if metadata.get("overlap_radius_um") != DIST_TO_TRACE_UM:
+        raise ValueError(f"Restage {BENCHMARK} with a {DIST_TO_TRACE_UM:g} µm trace cutoff")
     return metadata["neurons"]
 
 
