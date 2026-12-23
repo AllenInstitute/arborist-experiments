@@ -4,15 +4,15 @@ import argparse
 import json
 from pathlib import Path
 
+from neuron_proofreader.merge_proofreading.merge_packs import MergePack, PackedMergeLoader
+from neuron_proofreader.merge_proofreading.training import load_detector
+from neuron_proofreader.utils.ml_util import TensorDict, inference_autocast
 import numpy as np
 import pandas as pd
 import torch
 
-from .batches import batches
+from .experiment import BENCHMARK, MODALITIES
 from .it2 import align_neurons, benchmark_sites, evaluate_it2
-from .models import load_model
-from .packs import BENCHMARK, Pack
-from .training import autocast
 
 
 def load_neurons(packs: Path, benchmark_dir: Path | None) -> dict:
@@ -29,13 +29,13 @@ def load_neurons(packs: Path, benchmark_dir: Path | None) -> dict:
 @torch.inference_mode()
 def score_run(path: Path, packs: Path, batch_size: int, device: str, neurons: dict) -> list[dict]:
     """Score in pack order, without the training sampler or augmentations."""
-    model, checkpoint = load_model(path, device)
+    model, checkpoint = load_detector(path, device)
     run = checkpoint["run"]
-    pack = Pack.open(packs, BENCHMARK, run["model"], run["depth"])
+    pack = MergePack.open(packs, BENCHMARK, MODALITIES[run["model"]], run["depth"])
     predictions = []
-    for batch in batches([pack], batch_size, device=device):
-        with autocast(device):
-            logits = model(*batch.inputs)
+    for inputs, _ in PackedMergeLoader([pack], batch_size):
+        with inference_autocast(device):
+            logits = model(TensorDict.move(inputs, device))
         predictions.append(logits.float().sigmoid().flatten().cpu().numpy())
     scores = np.concatenate(predictions)
     if len(scores) != len(pack.sites) or not np.isfinite(scores).all():

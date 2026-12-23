@@ -1,37 +1,26 @@
 """Train one multimodal Arborist by default, or selected unimodal controls."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import asdict
 import json
 from pathlib import Path
 import random
 
+from neuron_proofreader.merge_proofreading.merge_packs import tree_pack_path
+from neuron_proofreader.merge_proofreading.training import fit
+from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
 import torch
 
-from .batches import training_packs
-from .models import warm_start
-from .morphology import ARBORIST_ARMS, ArboristClassifier, arborist_kwargs_for_arm
-from .packs import TRAIN, VAL, tree_pack_path
-from .training import Run, fit
-
-
-@dataclass(frozen=True)
-class Pretrained:
-    """The seed-matched checkpoints needed to start a fusion run."""
-
-    vision: Path
-    morphology: Path
+from .experiment import ARBORIST_ARMS, MODALITIES, TRAIN, VAL, Pretrained, Run
 
 
 def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
     if pretrained is not None:
-        return warm_start(
-            pretrained.vision, pretrained.morphology, run.arm, seed=run.seed, depth=run.depth
-        )
+        return pretrained.initialize(run)
     if run.model == "arborist":
-        return ArboristClassifier(arborist_kwargs_for_arm(run.arm))
+        return ArboristClassifier(run.arborist_kwargs)
     return ResNet3D18(input_shape=(2, *shape))
 
 
@@ -79,11 +68,19 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     np.random.seed(run.seed)
     torch.manual_seed(run.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    training, validation = training_packs(args.packs, run.model, run.depth)
-    model = _initialize(run, training[0].patch_shape, pretrained).to(device)
+    training, validation = run.loaders(args.packs, args.batch_size)
+    model = _initialize(run, training.packs[0].patch_shape, pretrained)
     settings.write_text(json.dumps(config, indent=2))
     summary = fit(
-        run, model, training, validation, directory, device, config["epochs"], args.batch_size
+        model,
+        training,
+        validation,
+        directory,
+        epochs=config["epochs"],
+        patience=run.patience,
+        device=device,
+        run=asdict(run),
+        freeze_epochs=8 if pretrained else 0,
     )
     done.write_text(json.dumps(summary, indent=2))
     return path
@@ -121,9 +118,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packs", type=Path, required=True, help="Staged patch and tree directory")
     parser.add_argument("--output", type=Path, required=True, help="Root for all training stages")
-    parser.add_argument(
-        "--model", default="multimodal", choices=("multimodal", "arborist", "resnet3d")
-    )
+    parser.add_argument("--model", default="multimodal", choices=tuple(MODALITIES))
     parser.add_argument("--arm", default="flat5", choices=tuple(ARBORIST_ARMS))
     parser.add_argument("--depth", default=256, type=int, help="Tree radius in microns")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])

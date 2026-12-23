@@ -1,6 +1,7 @@
 """Offline regression tests for the merge detection experiment."""
 
 import json
+import random
 
 from arborist.data.datasets import build_tree_sample
 import numpy as np
@@ -12,14 +13,17 @@ from neuron_proofreader.machine_learning.patch_transforms import (
     IntensityAugmentation,
     PatchTransform,
 )
+from neuron_proofreader.merge_proofreading import merge_packs as packs
 from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
+from neuron_proofreader.merge_proofreading.training import load_detector
+from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 from neuron_proofreader.models.proofreading_models import MergeModel
 from neuron_proofreader.models.vision_models import CNN3D, ResNet3D18
 from neuron_proofreader.utils.ml_util import TensorDict
 
-from arborist_experiments.tasks.merge_detection import models, packs, train
-from arborist_experiments.tasks.merge_detection.batches import batches
+from arborist_experiments.tasks.merge_detection import train
+from arborist_experiments.tasks.merge_detection.experiment import TRAIN, VAL, Pretrained, Run
 from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
 
 
@@ -74,19 +78,27 @@ def test_patch_augmentation_replays_from_seed_and_preserves_mask():
 
 def test_packs_preserve_pairing_and_reject_swapped_sites(tmp_path):
     _stage(tmp_path, "sample")
-    pack = packs.Pack.open(tmp_path, "sample", "multimodal", 256)
-    (batch,) = batches([pack], 2)
-    assert tuple(batch.images.shape) == (2, 2, 16, 16, 16)
-    assert batch.labels.tolist() == [[0], [1]]
-    assert batch.images[:, 1, 0, 0, 0].tolist() == [1, 0]
-    assert [tree.curves[0][0, 0] for tree in batch.trees] == [1, 2]
+    pack = packs.MergePack.open(tmp_path, "sample", "image_graph", 256)
+    ((batch, labels),) = packs.PackedMergeLoader([pack], 2)
+    assert tuple(batch["img"].shape) == (2, 2, 16, 16, 16)
+    assert labels.tolist() == [[0], [1]]
+    assert batch["img"][:, 1, 0, 0, 0].tolist() == [1, 0]
+    assert [tree.curves[0][0, 0] for tree in batch["tree_sample"]] == [1, 2]
 
     path = tmp_path / "sample.json"
     index = json.loads(path.read_text())
     index["sites"].reverse()
     path.write_text(json.dumps(index))
     with pytest.raises(ValueError, match="coordinates differ"):
-        packs.Pack.open(tmp_path, "sample", "multimodal", 256)
+        packs.MergePack.open(tmp_path, "sample", "image_graph", 256)
+
+
+def test_tree_bucketing_keeps_the_partial_batch_last(tmp_path, monkeypatch):
+    for name in (*TRAIN, VAL):
+        _stage(tmp_path, name)
+    monkeypatch.setattr(packs, "random", random.Random(0))
+    loader, _ = Run("arborist", 0).loaders(tmp_path, batch_size=4)
+    assert [len(labels) for _, labels in loader] == [4, 4, 4, 2]
 
 
 def test_balanced_negative_mix_and_per_brain_cap():
@@ -102,12 +114,11 @@ def test_balanced_negative_mix_and_per_brain_cap():
 @pytest.mark.parametrize("arm", ["flat5", "subtree"])
 def test_fusion_starts_at_mean_logit_and_freezes_batch_norm(tmp_path, arm):
     vision = ResNet3D18(channels=(4, 8, 16, 32), layers=(1, 1, 1, 1)).eval()
-    tree = models.ArboristClassifier(models.arborist_kwargs_for_arm(arm)).eval()
+    run = Run("multimodal", seed=0, arm=arm)
+    tree = ArboristClassifier(run.arborist_kwargs).eval()
     for name, model in [("vision", vision), ("tree", tree)]:
         torch.save({"state_dict": model.state_dict(), "config": model.config}, tmp_path / name)
-    fusion = models.warm_start(
-        tmp_path / "vision", tmp_path / "tree", arm, seed=0, depth=256
-    ).eval()
+    fusion = Pretrained(tmp_path / "vision", tmp_path / "tree").initialize(run).eval()
     img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
     with torch.no_grad():
         expected = (vision(img) + tree(trees)) / 2
@@ -127,7 +138,7 @@ def test_fusion_accepts_another_proofreader_encoder(tmp_path):
     model = MergeModel(encoder=MultimodalArborist(vision)).eval()
     path = tmp_path / "fusion.pth"
     model.save(path)
-    restored, _ = models.load_model(path, vision_factory=CNN3D.from_config)
+    restored, _ = load_detector(path, vision_factory=CNN3D.from_config)
     proofreader = MergeModel.load(path).eval()
     img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
     with torch.no_grad():
@@ -189,7 +200,7 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
             input_shape=input_shape, channels=(4, 8, 16, 32), layers=(1, 1, 1, 1)
         ),
     )
-    for name in (*packs.TRAIN, packs.VAL):
+    for name in (*TRAIN, VAL):
         _stage(tmp_path, name)
     out = tmp_path / "runs"
     train.main(["--packs", str(tmp_path), "--output", str(out), "--epochs", "1"])
@@ -199,7 +210,7 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
         "resnet3d_flat5_d256_s0",
     }
     checkpoint = out / "resnet3d_flat5_d256_s0/best.pth"
-    model, state = models.load_model(checkpoint)
+    model, state = load_detector(checkpoint)
     assert 0 <= state["val_threshold_96"] <= state["val_threshold_95"] <= 1
     proofreader = MergeModel.load(checkpoint).eval()
     batch = TensorDict(img=torch.randn(2, 2, 16, 16, 16), tree_sample=_trees())
@@ -207,3 +218,30 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
         logits = model(batch["img"], batch["tree_sample"])
         assert logits.shape == (2, 1)
         torch.testing.assert_close(proofreader(batch), logits)
+
+
+@pytest.mark.parametrize("split", ["val", "test"])
+def test_training_rejects_mislabeled_packs(tmp_path, split):
+    _stage(tmp_path, TRAIN[0])
+    path = tmp_path / f"{TRAIN[0]}.json"
+    index = json.loads(path.read_text())
+    index["metadata"]["split"] = split
+    path.write_text(json.dumps(index))
+    with pytest.raises(ValueError, match="not a train pack"):
+        Run("multimodal", 0).loaders(tmp_path, 2)
+
+
+@pytest.mark.parametrize("model", ["resnet3d", "arborist", "multimodal"])
+def test_validation_is_ordered_and_repeatable(tmp_path, model):
+    for brain in (*TRAIN, VAL):
+        _stage(tmp_path, brain)
+    _, validation = Run(model, 0).loaders(tmp_path, 2)
+    for _ in range(2):
+        ((inputs, labels),) = validation
+        assert labels.tolist() == [[0], [1]]
+        if model != "arborist":
+            img = inputs["img"] if model == "multimodal" else inputs
+            assert img[:, 1, 0, 0, 0].tolist() == [1, 0]
+        if model != "resnet3d":
+            trees = inputs["tree_sample"] if model == "multimodal" else inputs
+            assert [tree.curves[0][0, 0] for tree in trees] == [1, 2]

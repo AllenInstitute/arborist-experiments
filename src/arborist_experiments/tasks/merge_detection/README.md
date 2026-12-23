@@ -9,7 +9,7 @@ uv sync --python 3.11
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge
 ```
 
-Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and a version of `AllenInstitute/neuron-proofreader` that supports `MergeModel(encoder=...)`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
+Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and a version of `AllenInstitute/neuron-proofreader` that includes `merge_proofreading.training` and `merge_proofreading.merge_packs`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
 
 The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then `MergeModel` with a `MultimodalArborist` encoder from **neuron-proofreader**. It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
 
@@ -42,16 +42,17 @@ model = model.to("cuda").eval()
 | Select the model, seed and pretrained checkpoints | [train.py](train.py) |
 | Change the shared image and tree features | `neuron_proofreader.models.multimodal_arborist` |
 | Change the merge readout or freezing behavior | `neuron_proofreader.models.proofreading_models` |
-| Change the Arborist arms | [morphology.py](morphology.py) |
+| Choose the data splits, model variants and epoch limits | [experiment.py](experiment.py) |
 | Change the image encoder | `neuron_proofreader.models.vision_models` (`ResNet3D18` or `CNN3D`) |
-| Load a trained detector or warm-start fusion | [models.py](models.py) |
-| Change the schedule, loss or checkpoint criteria | [training.py](training.py) |
-| Stage sites, store raw data or assemble minibatches | [stage.py](stage.py), [packs.py](packs.py), [batches.py](batches.py) |
+| Load classifiers, warm-start fusion, set losses or select checkpoints | `neuron_proofreader.merge_proofreading.training` |
+| Change the optimizer, schedule or gradient update | `neuron_proofreader.machine_learning.optimization` |
+| Stage the benchmark or curated sites | [stage.py](stage.py) |
+| Store raw data and assemble minibatches | `neuron_proofreader.merge_proofreading.merge_packs` |
 | Change spatial matching or reporting | [it2.py](it2.py), [evaluate.py](evaluate.py) |
 
-The reference CLI uses `ResNet3D18` from **neuron-proofreader**. In Python, `MultimodalArborist(vision)` accepts any headless image encoder with a `feature_dim`, a serializable `config` and an output of shape `(batch, feature_dim)`. Use `MergeModel(encoder=MultimodalArborist(vision))` to attach the merge head. For a custom image backbone, pass `vision_factory` to `load_model` to reconstruct it from that config. Existing ResNet and fused ResNet–Arborist checkpoints remain loadable.
+The reference CLI uses `ResNet3D18` from **neuron-proofreader**. In Python, `MultimodalArborist(vision)` accepts any headless image encoder with a `feature_dim`, a serializable `config` and an output of shape `(batch, feature_dim)`. Use `MergeModel(encoder=MultimodalArborist(vision))` to attach the merge head. For a custom image backbone, pass `vision_factory` to `load_detector` to reconstruct it from that config. Existing ResNet and fused ResNet–Arborist checkpoints remain loadable.
 
-Image reads, skeleton masks, paired patch transforms and class sampling live in **neuron-proofreader**. The experiment chooses the patch size, sampling budget and splits. The pack format stores raw windows, so changing augmentation does not require staging them again.
+**arborist-experiments** selects brains, seeds, model variants and checkpoints, launches each stage and scores IT2. **neuron-proofreader** handles data loading, augmentation, sampling, optimization, validation and checkpoint writing. The pack format stores raw windows, so changing augmentation does not require staging them again.
 
 ## Stage data once
 

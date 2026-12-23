@@ -9,19 +9,16 @@ from pathlib import Path
 from neuron_proofreader.configs import GraphConfig, ImageConfig
 from neuron_proofreader.machine_learning.image_dataloader import DetectionPatchLoader
 from neuron_proofreader.merge_proofreading.brain_dataset import BrainDataset
-from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
-
-from .it2 import benchmark_sites
-from .packs import (
-    BENCHMARK,
-    TRAIN,
-    VAL,
-    TEST,
+from neuron_proofreader.merge_proofreading.merge_packs import (
     encode_patch,
     save_tree_pack,
     tree_pack_path,
     write_patch_pack,
 )
+from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
+
+from .experiment import BENCHMARK, TEST, TRAIN, VAL
+from .it2 import benchmark_sites
 
 
 @dataclass
