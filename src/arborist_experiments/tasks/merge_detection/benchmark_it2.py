@@ -1,4 +1,4 @@
-"""Sparse IT2: score a shared fragment once, but match detections per neuron."""
+"""Sparse IT2: score each candidate once, then match detections per neuron."""
 
 import ast
 from collections import defaultdict
@@ -11,46 +11,78 @@ import numpy as np
 from scipy.spatial import KDTree
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-MATCH_UM = 25.0
-NMS_UM = 8.0
+TRACE_RADIUS_UM = 15.0
+MATCH_RADIUS_UM = 25.0
+NMS_RADIUS_UM = 8.0
 
 
-def _ground_truth(path: Path) -> dict:
-    sites = defaultdict(list)
-    with path.open(newline="") as f:
-        for row in csv.DictReader(f):
-            neuron = row.get("neuron_id") or row["cell_id"]
+# --- Candidate selection ---
+def benchmark_sites(directory: Path):
+    """Index unique branch points and record which sites belong to each neuron."""
+    from arborist.utils.swc_loading import Reader
+
+    # Join the predicted fragments, reference tracings and annotated merges by neuron ID.
+    fragments_dir = directory / "data/pred_swcs"
+    traces = sorted((directory / "data/gt_swcs").glob("*.swc"))
+    neuron_ids = [trace.stem for trace in traces]
+    fragment_ids = _load_fragment_ids(fragments_dir, neuron_ids)
+    ground_truth = _load_ground_truth(directory / "solution.csv")
+    if not traces or set(ground_truth) - set(neuron_ids):
+        raise ValueError("Missing GT tracings or inconsistent neuron IDs")
+
+    # A shared branch point gets one pack index, even when several neurons use it.
+    graph, branches_by_swc = _load_branch_points(fragments_dir / "unique_swcs.zip")
+    reader = Reader(verbose=False)
+    index_by_node, neurons = {}, {}
+    for trace in traces:
+        neuron_id = trace.stem
+        trace_xyz = reader.read_swc(str(trace))["xyz"]
+        nodes = _candidate_nodes(graph, branches_by_swc, fragment_ids[neuron_id], trace_xyz)
+        indices = []
+        for node in nodes:
+            if node not in index_by_node:
+                index_by_node[node] = len(index_by_node)
+            indices.append(index_by_node[node])
+        neurons[neuron_id] = {"indices": indices, "gt_xyz": ground_truth[neuron_id]}
+
+    # Keep the graph roots and site metadata in exactly the same order.
+    roots = list(index_by_node)
+    sites = [
+        {"swc_id": graph.node_swc_id(node), "xyz": graph.node_xyz[node].tolist()} for node in roots
+    ]
+    return graph, roots, sites, {"neurons": neurons}
+
+
+def _load_ground_truth(path: Path) -> dict:
+    """Read annotated merge coordinates from either supported CSV layout."""
+    ground_truth = defaultdict(list)
+    with path.open(newline="") as file:
+        for row in csv.DictReader(file):
+            neuron_id = row.get("neuron_id") or row["cell_id"]
             xyz = ast.literal_eval(row.get("xyz") or row["xyz_um"])
-            sites[neuron].append(list(map(float, xyz)))
-    return sites
+            ground_truth[neuron_id].append(list(map(float, xyz)))
+    return ground_truth
 
 
-def _fragment_ids(directory: Path, neurons: list[str]) -> dict:
+def _load_fragment_ids(directory: Path, neuron_ids: list[str]) -> dict:
+    """Read the membership index or recover it from per-neuron SWC directories."""
     index = directory / "neuron_to_swc_ids.json"
     if index.exists():
         return json.loads(index.read_text())
-    result = {}
-    for neuron in neurons:
-        ids = [p.stem for p in (directory / neuron).glob("*.swc")]
-        if not ids:
-            raise ValueError(f"No fragment membership for {neuron}; provide {index}")
-        result[neuron] = ids
-    return result
+
+    fragments = {}
+    for neuron_id in neuron_ids:
+        swc_ids = [path.stem for path in (directory / neuron_id).glob("*.swc")]
+        if not swc_ids:
+            raise ValueError(f"No fragment membership for {neuron_id}; provide {index}")
+        fragments[neuron_id] = swc_ids
+    return fragments
 
 
-def benchmark_sites(directory: Path):
-    """Select sparse branch points within 15 µm of each neuron's tracing."""
-    from arborist.utils.swc_loading import Reader
+def _load_branch_points(path: Path):
+    """Load all fragments once and group their branch points by SWC ID."""
     from neuron_proofreader.fragments_graph import FragmentsGraph
 
-    fragments = directory / "data/pred_swcs"
-    traces = sorted((directory / "data/gt_swcs").glob("*.swc"))
-    memberships = _fragment_ids(fragments, [p.stem for p in traces])
-    gt = _ground_truth(directory / "solution.csv")
-    if not traces or set(gt) - {p.stem for p in traces}:
-        raise ValueError("Missing GT tracings or inconsistent neuron IDs")
-
-    # Branch degree and rooted trees are local to one connected fragment.
     graph = FragmentsGraph(
         anisotropy=(0.748, 0.748, 1.0),
         use_anisotropy=False,
@@ -58,50 +90,55 @@ def benchmark_sites(directory: Path):
         node_spacing=5,
         prune_depth=20,
     )
-    graph.load(str(fragments / "unique_swcs.zip"))
-    by_swc = defaultdict(list)
+    graph.load(str(path))
+    branches_by_swc = defaultdict(list)
     for node in graph.branching_nodes():
-        by_swc[graph.node_swc_id(node)].append(int(node))
+        branches_by_swc[graph.node_swc_id(node)].append(int(node))
+    return graph, branches_by_swc
 
-    # Stable SWC order also breaks equal-score ties for spatial suppression.
-    reader = Reader(verbose=False)
-    indices, neurons = {}, {}
-    for trace in traces:
-        neuron = trace.stem
-        xyz = reader.parse(trace.read_text().splitlines(), trace.name)["xyz"]
-        nodes = [
-            n
-            for sid in sorted(memberships[neuron])
-            for n in by_swc[sid if "." in sid else f"{sid}.0"]
-        ]
-        if len(xyz) and nodes:
-            distances = KDTree(xyz).query(graph.node_xyz[nodes])[0]
-            nodes = [n for n, d in zip(nodes, distances) if d <= 15.0]
-        rows = [indices.setdefault(n, len(indices)) for n in nodes]
-        neurons[neuron] = {"indices": rows, "gt_xyz": gt[neuron]}
-    sites = [{"swc_id": graph.node_swc_id(n), "xyz": graph.node_xyz[n].tolist()} for n in indices]
-    return graph, list(indices), sites, {"neurons": neurons}
+
+def _candidate_nodes(graph, branches_by_swc: dict, fragment_ids: list[str], trace_xyz) -> list[int]:
+    """Select branch points near a tracing, preserving tie order for suppression."""
+    nodes = []
+    for swc_id in sorted(fragment_ids):
+        if "." not in swc_id:
+            swc_id = f"{swc_id}.0"
+        nodes.extend(branches_by_swc[swc_id])
+
+    if not nodes or not len(trace_xyz):
+        return nodes
+    distances, _ = KDTree(trace_xyz).query(graph.node_xyz[nodes])
+    return [node for node, distance in zip(nodes, distances) if distance <= TRACE_RADIUS_UM]
 
 
 def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> dict:
-    """Match an existing unordered IT2 pack to the local benchmark by SWC and XYZ."""
+    """Map reference indices to the pack by fragment and rounded position."""
 
-    def key(site):
-        return site["swc_id"], tuple(round(float(v), 2) for v in site["xyz"])
+    def site_key(site):
+        return site["swc_id"], tuple(round(float(coord), 2) for coord in site["xyz"])
 
-    rows = {key(site): i for i, site in enumerate(sites)}
-    keys = [key(site) for site in reference]
-    if len(rows) != len(sites) or len(keys) != len(rows) or set(keys) != rows.keys():
+    # Require a one-to-one match before reordering any neuron.
+    pack_index = {site_key(site): i for i, site in enumerate(sites)}
+    reference_keys = [site_key(site) for site in reference]
+    if (
+        len(pack_index) != len(sites)
+        or len(reference) != len(sites)
+        or set(reference_keys) != pack_index.keys()
+    ):
         raise ValueError("IT2 candidates differ from the pack; restage the benchmark")
-    return {
-        name: {"gt_xyz": data["gt_xyz"], "indices": [rows[keys[i]] for i in data["indices"]]}
-        for name, data in neurons.items()
-    }
+
+    reference_to_pack = [pack_index[key] for key in reference_keys]
+    aligned = {}
+    for neuron_id, neuron in neurons.items():
+        indices = [reference_to_pack[i] for i in neuron["indices"]]
+        aligned[neuron_id] = {"gt_xyz": neuron["gt_xyz"], "indices": indices}
+    return aligned
 
 
+# --- Per-neuron spatial matching ---
 @dataclass
 class Neuron:
-    """Per-neuron AUC rows and post-NMS score cutoffs for GT and false alarms."""
+    """All candidates for ranking, plus post-suppression scores for counting."""
 
     labels: np.ndarray
     scores: np.ndarray
@@ -111,84 +148,117 @@ class Neuron:
 
     @classmethod
     def score(cls, xyz, scores, gt) -> "Neuron":
-        # Match in both directions: redundant hits are not additional TPs or FPs.
-        gt = np.asarray(gt, dtype=float).reshape(-1, 3)
-        tree = KDTree(xyz)
-        neighbors = tree.query_ball_point(gt, MATCH_UM)
+        """Label candidates before suppression and count each annotation at most once."""
+        # A candidate is positive for AUC if it is close to any annotated merge.
+        site_tree = KDTree(xyz)
+        gt_xyz = np.asarray(gt, dtype=float).reshape(-1, 3)
+        matches = site_tree.query_ball_point(gt_xyz, MATCH_RADIUS_UM)
         labels = np.zeros(len(xyz), dtype=bool)
-        for group in neighbors:
-            labels[group] = True
+        for indices in matches:
+            labels[indices] = True
 
-        # Higher scores suppress lower scores, so a single pass works for all thresholds.
-        suppressed = np.zeros(len(xyz), dtype=bool)
-        kept = np.zeros(len(xyz), dtype=bool)
-        near = tree.query_ball_tree(tree, NMS_UM)
-        for i in np.argsort(-scores, kind="stable"):
-            if not suppressed[i]:
-                suppressed[near[i]] = True
-                kept[i] = True
+        # Reachability is measured before suppression. Only surviving scores count as hits.
+        kept = _non_max_suppression(site_tree, scores)
         kept_scores = np.where(kept, scores, -np.inf)
-        gt_scores = np.array([kept_scores[g].max(initial=-np.inf) for g in neighbors])
         return cls(
-            labels, scores, gt_scores, scores[kept & ~labels], sum(bool(g) for g in neighbors)
+            labels=labels,
+            scores=scores,
+            gt_scores=np.array([kept_scores[indices].max(initial=-np.inf) for indices in matches]),
+            false_scores=scores[kept & ~labels],
+            reachable=sum(bool(indices) for indices in matches),
         )
 
 
+def _non_max_suppression(site_tree: KDTree, scores: np.ndarray) -> np.ndarray:
+    """Keep the highest score in each neighborhood, breaking ties by site order."""
+    neighbors = site_tree.query_ball_tree(site_tree, NMS_RADIUS_UM)
+    suppressed = np.zeros(len(scores), dtype=bool)
+    kept = np.zeros(len(scores), dtype=bool)
+    for index in np.argsort(-scores, kind="stable"):
+        if suppressed[index]:
+            continue
+        kept[index] = True
+        suppressed[neighbors[index]] = True
+    return kept
+
+
+# --- Benchmark metrics ---
 def evaluate_it2(
     sites: list[dict], neurons: dict, scores: np.ndarray, thresholds: dict
 ) -> list[dict]:
-    """Compute per-site AUCs and micro-averaged, spatially matched operating points."""
-    xyz = np.asarray([s["xyz"] for s in sites], dtype=float)
+    """Score candidates per neuron and pool detections across the benchmark."""
+    # Expand shared sites back to their per-neuron memberships.
+    xyz = np.asarray([site["xyz"] for site in sites], dtype=float)
     results = []
     for neuron in neurons.values():
-        rows = neuron["indices"]
-        if any(i < 0 or i >= len(sites) for i in rows):
+        indices = neuron["indices"]
+        if any(i < 0 or i >= len(sites) for i in indices):
             raise ValueError("IT2 neuron references an invalid patch index")
-        results.append(Neuron.score(xyz[rows], scores[rows], neuron["gt_xyz"]))
-    labels = np.concatenate([r.labels for r in results])
-    values = np.concatenate([r.scores for r in results])
-    gt = np.concatenate([r.gt_scores for r in results])
-    false = np.concatenate([r.false_scores for r in results])
-    reachable = sum(r.reachable for r in results)
-    if not reachable or labels.all():
-        raise ValueError("IT2 evaluation needs both positive and negative candidate rows")
+        results.append(Neuron.score(xyz[indices], scores[indices], neuron["gt_xyz"]))
+
+    # Rank all candidates, but count only spatially distinct detections.
+    gt_scores = np.concatenate([result.gt_scores for result in results])
+    false_scores = np.concatenate([result.false_scores for result in results])
+    reachable = sum(result.reachable for result in results)
     metrics = dict(
         n_neurons=len(neurons),
         n_unique_sites=len(sites),
-        n_gt=len(gt),
+        n_gt=len(gt_scores),
         n_reach=reachable,
-        roc_auc=roc_auc_score(labels, values),
-        pr_auc=average_precision_score(labels, values),
+        **_ranking_metrics(results),
     )
 
-    # These are descriptive test-set operating points, not validation thresholds.
-    cuts = dict(thresholds)
+    # Reach-matched cutoffs are retrospective comparisons, not validation thresholds.
+    cutoffs = dict(thresholds)
     for target in (95, 96):
-        lo, hi = 0.0, 1.0
-        for _ in range(10):
-            mid = (lo + hi) / 2
-            if np.count_nonzero(gt >= mid) / reachable >= target / 100:
-                lo = mid
-            else:
-                hi = mid
-        cuts[f"reach{target}"] = lo
-    return [
-        dict(metrics, tag=tag, thr=t, **counts(gt, false, reachable, t)) for tag, t in cuts.items()
-    ]
+        cutoffs[f"reach{target}"] = _reach_threshold(gt_scores, reachable, target / 100)
+
+    rows = []
+    for tag, threshold in cutoffs.items():
+        detections = counts(gt_scores, false_scores, reachable, threshold)
+        rows.append(dict(metrics, tag=tag, thr=threshold, **detections))
+    return rows
 
 
-def counts(gt, false, reachable, threshold):
-    """Report both ordinary recall and recall relative to reachable merges."""
-    tp = int(np.count_nonzero(gt >= threshold))
-    fp = int(np.count_nonzero(false >= threshold))
-    precision = tp / max(tp + fp, 1)
+def _ranking_metrics(results: list[Neuron]) -> dict:
+    """Compute AUCs once, independent of the reported operating points."""
+    labels = np.concatenate([result.labels for result in results])
+    scores = np.concatenate([result.scores for result in results])
+    if not labels.any() or labels.all():
+        raise ValueError("IT2 evaluation needs both positive and negative candidate rows")
+    return dict(
+        roc_auc=roc_auc_score(labels, scores),
+        pr_auc=average_precision_score(labels, scores),
+    )
+
+
+def _reach_threshold(gt_scores: np.ndarray, reachable: int, target: float) -> float:
+    """Use the benchmark's ten-step search for the highest cutoff meeting target recall."""
+    low, high = 0.0, 1.0
+    for _ in range(10):
+        cutoff = (low + high) / 2
+        recall = np.count_nonzero(gt_scores >= cutoff) / reachable
+        if recall >= target:
+            low = cutoff
+        else:
+            high = cutoff
+    return low
+
+
+def counts(
+    gt_scores: np.ndarray, false_scores: np.ndarray, reachable: int, threshold: float
+) -> dict:
+    """Report recall and F1 against both all merges and reachable merges."""
+    n_gt = len(gt_scores)
+    tp = int(np.count_nonzero(gt_scores >= threshold))
+    fp = int(np.count_nonzero(false_scores >= threshold))
     return dict(
         tp=tp,
         fp=fp,
-        fn=len(gt) - tp,
-        precision=precision,
-        recall=tp / len(gt),
+        fn=n_gt - tp,
+        precision=tp / max(tp + fp, 1),
+        recall=tp / n_gt,
         reach_rec=tp / reachable,
-        f1=2 * tp / (tp + fp + len(gt)),
+        f1=2 * tp / (tp + fp + n_gt),
         reach_f1=2 * tp / (tp + fp + reachable),
     )
