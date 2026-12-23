@@ -21,9 +21,6 @@ dependencies = [
     "torch>=2.4.0",
 ]
 
-[project.scripts]
-train-multimodal-arborist = "arborist_experiments.tasks.merge_detection.train:main"
-
 [project.optional-dependencies]
 docs = [
     'Sphinx',

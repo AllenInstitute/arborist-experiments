@@ -20,7 +20,7 @@ ARBORIST_ARMS = {"flat5": ("flat", 5), "subtree": ("subtree", 3)}
 
 @dataclass(frozen=True)
 class Run:
-    """One stage and seed. Only morphology-dependent stages vary by radius."""
+    """One stage and seed. Only graph-dependent stages vary by radius."""
 
     model: str
     seed: int
@@ -69,19 +69,19 @@ class Pretrained:
     """The seed-matched checkpoints needed to start a fusion run."""
 
     vision: Path
-    morphology: Path
+    graph: Path
 
     def initialize(self, run: Run):
         """Check the requested seed, radius and arm before combining weights."""
         vision = torch.load(self.vision, weights_only=True, map_location="cpu")
-        morph = torch.load(self.morphology, weights_only=True, map_location="cpu")
-        for checkpoint in (vision, morph):
+        graph = torch.load(self.graph, weights_only=True, map_location="cpu")
+        for checkpoint in (vision, graph):
             if "run" in checkpoint and checkpoint["run"]["seed"] != run.seed:
                 raise ValueError(f"Expected checkpoints for seed {run.seed}")
-        if "run" in morph and morph["run"]["depth"] != run.depth:
-            raise ValueError(f"Expected a morphology checkpoint at depth {run.depth}")
-        tree = morph["config"]["arborist"]
+        if "run" in graph and graph["run"]["depth"] != run.depth:
+            raise ValueError(f"Expected a graph checkpoint at depth {run.depth}")
+        graph_config = graph["config"]["arborist"]
         expected = run.arborist_kwargs
-        if any(tree[k] != expected[k] for k in ("graph_pooling", "graph_n_layers")):
-            raise ValueError(f"Expected a {run.arm} morphology checkpoint")
-        return warm_start(MergeModel, vision, morph)
+        if any(graph_config[k] != expected[k] for k in ("graph_pooling", "graph_n_layers")):
+            raise ValueError(f"Expected a {run.arm} graph checkpoint")
+        return warm_start(MergeModel, vision, graph)
