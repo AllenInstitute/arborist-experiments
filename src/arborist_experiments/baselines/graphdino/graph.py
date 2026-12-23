@@ -73,8 +73,8 @@ def take_nodes(xyz, parents, keep):
     xyz : numpy.ndarray
     parents : numpy.ndarray
     """
-    new_idx = np.cumsum(keep) - 1
-    new_parents = new_idx[parents[keep][1:]]
+    new_idxs = np.cumsum(keep) - 1
+    new_parents = new_idxs[parents[keep][1:]]
     return xyz[keep], np.concatenate([[-1], new_parents]).astype(np.int64)
 
 
@@ -158,8 +158,8 @@ def adjacency(parents):
     """
     n = len(parents)
     adj = np.zeros((n, n), dtype=np.float32)
-    idx = np.arange(1, n)
-    adj[idx, parents[1:]] = adj[parents[1:], idx] = 1
+    idxs = np.arange(1, n)
+    adj[idxs, parents[1:]] = adj[parents[1:], idxs] = 1
     if n > 1:
         adj[np.arange(n), np.arange(n)] = 1
     return adj
