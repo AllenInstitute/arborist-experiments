@@ -41,7 +41,12 @@ def score_run(path: Path, packs: Path, batch_size: int, device: str, neurons: di
     if len(scores) != len(pack.sites) or not np.isfinite(scores).all():
         raise ValueError(f"{path}: invalid or missing candidate scores")
 
-    thresholds = {f"val{k}": checkpoint[f"val_threshold_{k}"] for k in (95, 96)}
+    if "val_threshold" in checkpoint:
+        tag = f"val{100 * checkpoint['enforced_recall']:g}"
+        thresholds = {tag: checkpoint["val_threshold"]}
+    else:
+        # Older runs stored both cutoffs at the same validation epoch.
+        thresholds = {f"val{k}": checkpoint[f"val_threshold_{k}"] for k in (95, 96)}
     rows = evaluate_it2(pack.sites, neurons, scores, thresholds)
     if run["model"] not in ("multimodal", "arborist"):
         run = {**run, "arm": "-", "depth": 0}

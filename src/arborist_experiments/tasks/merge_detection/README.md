@@ -108,11 +108,15 @@ If you have compressed `.bin` packs, restage image and multimodal data in a fres
 - The vision model sees two 96³ channels: raw microscopy transformed by `asinh((I − p50) / (4 × max(p90 − p50, 1)))` and a binary skeleton mask with a five-voxel kernel. Percentiles use positive intensities, **not** the mask. Training crops from 106³ windows. `neuron_proofreader.machine_learning.patch_transforms.PatchTransform` samples one spatial view for both channels and perturbs only image intensity. Evaluation uses a center crop without augmentation.
 - Flat Arborist uses five graph layers. `--arm subtree` uses two local plus three global layers. Both use five nodes per curve token. `--depth` changes the tree radius, not the image size.
 - Fusion starts at the mean of the two logits (epoch −1). Train only the residual fusion layers and mixing weights for eight epochs. Then fine-tune with an auxiliary BCE weight of 0.5 per branch. Modality dropout is 0.2 in the interaction branch.
-- Checkpoint selection uses validation F1 at a 95% recall floor. `best.pth` stores **both** `val95` and `val96` thresholds at that epoch, not separate weights. `run_config.json`, `metrics.jsonl` and `done.json` record the run. Seeds control initialization, sampling and augmentation; GPU kernels and different library versions can still change numerical results.
+- `--enforced-recall` sets one minimum validation recall for each newly trained stage (default `0.95`). Each epoch maximizes precision subject to that floor. The epoch with the best F1 at its cutoff wins. `best.pth` stores `enforced_recall` and a single `val_threshold` alongside the weights. Use a fresh output directory when changing the floor.
+- `run_config.json`, `metrics.jsonl` and `done.json` record the run. Seeds control initialization, sampling and augmentation; GPU kernels and different library versions can still change numerical results.
 
 ```bash
 # Three seeds for the default model; no other arms.
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge --seeds 0 1 2
+
+# Choose a different validation recall floor for all three stages.
+uv run train-multimodal-arborist --packs /data/packs --output /results/merge96 --enforced-recall 0.96
 
 # Optional subtree comparison at a different radius. The vision run is reused.
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge \
@@ -136,6 +140,6 @@ Use just `/results/merge/resnet3d_flat5_d256_s*/best.pth` for the fused model al
 
 - Score each unique branch point within 15 µm of a tracing once; expand shared sites per neuron for ROC-AUC and PR-AUC (average precision). Match predictions independently per neuron after score-ordered 8 µm suppression. A GT merge is detected if any retained prediction is within 25 µm. Extra hits on the same GT are not false positives.
 - `recall` uses **all** GT merges. `reach_rec` uses only merges reachable by any candidate before suppression. `f1` and `reach_f1` use the corresponding denominators. The reference IT2 input has 22 tracings, 5,190 unique candidates, 399 GT merges and 352 reachable merges. Check these totals before comparing results.
-- **`val95` and `val96`** are fixed from validation. **`reach95` and `reach96`** are retrospective, test-label-matched comparisons using ten binary-search steps; never deploy these as validation thresholds. Check actual reachable recall for ties or unattainable targets.
+- **`val95`** is the validation cutoff for the default floor. Other floors get the corresponding tag (e.g. `val96` for `0.96`). Older checkpoints with two cutoffs still report both. **`reach95` and `reach96`** are separate retrospective, test-label-matched comparisons using ten binary-search steps; never deploy them as validation thresholds.
 
 Run the focused tests with `uv run pytest -q tests/test_merge_detection.py`.

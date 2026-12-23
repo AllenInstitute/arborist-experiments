@@ -20,7 +20,7 @@ from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 from neuron_proofreader.models.proofreading_models import MergeModel
 from neuron_proofreader.models.vision_models import CNN3D, ResNet3D18
-from neuron_proofreader.utils.ml_util import TensorDict
+from neuron_proofreader.utils.ml_util import BinaryMetricAccumulator, TensorDict
 
 from arborist_experiments.tasks.merge_detection import train
 from arborist_experiments.tasks.merge_detection.experiment import TRAIN, VAL, Pretrained, Run
@@ -219,6 +219,35 @@ def test_it2_matches_per_neuron_and_suppresses_nearby_false_alarms():
     assert 0.899 <= rows[1]["thr"] <= 0.9
 
 
+@pytest.mark.parametrize("floor", [0.0, -0.5, 1.1, float("nan")])
+def test_reject_invalid_recall_floors(floor):
+    with pytest.raises(SystemExit):
+        train.parse_args(["--packs", "data", "--output", "out", "--enforced-recall", str(floor)])
+
+
+def test_validation_cutoff_and_f1_use_the_same_operating_point():
+    scores = torch.tensor([0.9, 0.8, 0.7, 0.6, 0.5, 0.4])
+    labels = torch.tensor([1, 0, 0, 1, 1, 0])
+    metrics = BinaryMetricAccumulator()
+    metrics.update(scores >= 0.5, labels, torch.tensor(0.0), scores=scores)
+
+    high_recall = metrics.compute(min_recall=0.95)
+    assert high_recall["threshold"] == pytest.approx(0.5)
+    assert high_recall["f1_at_recall"] == pytest.approx(0.75)
+    high_precision = metrics.compute(min_precision=0.95)
+    assert high_precision["threshold"] == pytest.approx(0.9)
+    assert high_precision["f1_at_precision"] == pytest.approx(0.5)
+
+
+def test_no_cutoff_when_precision_is_unattainable():
+    scores = torch.tensor([0.9, 0.9, 0.2])
+    metrics = BinaryMetricAccumulator()
+    metrics.update(scores >= 0.5, torch.tensor([0, 1, 0]), torch.tensor(0.0), scores=scores)
+    stats = metrics.compute(min_precision=0.95)
+    assert stats["f1_at_precision"] == 0
+    assert "threshold" not in stats
+
+
 def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypatch):
     # A small ResNet keeps the full three-stage CPU test lightweight.
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
@@ -232,7 +261,11 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
     for name in (*TRAIN, VAL):
         _stage(tmp_path, name)
     out = tmp_path / "runs"
-    train.main(["--packs", str(tmp_path), "--output", str(out), "--epochs", "1"])
+    args = ["--packs", str(tmp_path), "--output", str(out), "--epochs", "1"]
+    assert train.parse_args(args).enforced_recall == 0.95
+    train.main([*args, "--enforced-recall", "0.96"])
+    with pytest.raises(ValueError, match="settings missing or changed"):
+        train.main(args)
     assert {d.name for d in out.iterdir()} == {
         "resnet3d_s0",
         "flat5_d256_s0",
@@ -240,7 +273,14 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
     }
     checkpoint = out / "resnet3d_flat5_d256_s0/best.pth"
     model, state = load_detector(checkpoint)
-    assert 0 <= state["val_threshold_96"] <= state["val_threshold_95"] <= 1
+    for stage in out.iterdir():
+        config = json.loads((stage / "run_config.json").read_text())
+        metrics = [json.loads(line) for line in (stage / "metrics.jsonl").read_text().splitlines()]
+        assert config["enforced_recall"] == 0.96
+        assert all(row["enforced_recall"] == 0.96 for row in metrics)
+    assert state["enforced_recall"] == 0.96
+    assert 0 <= state["val_threshold"] <= 1
+    assert not any(key.startswith("val_threshold_") for key in state)
     proofreader = MergeModel.load(checkpoint).eval()
     batch = TensorDict(img=torch.randn(2, 2, 16, 16, 16), tree_sample=_trees())
     with torch.no_grad():

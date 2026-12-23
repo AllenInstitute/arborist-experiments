@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 
 from neuron_proofreader.merge_proofreading.merge_packs import tree_pack_path
-from neuron_proofreader.merge_proofreading.training import fit
+from neuron_proofreader.merge_proofreading.training import DEFAULT_RECALL, fit
 from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
@@ -33,6 +33,7 @@ def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
         "seed": run.seed,
         "epochs": epochs,
         "batch_size": args.batch_size,
+        "enforced_recall": args.enforced_recall,
         "packs": str(args.packs.resolve()),
         "train": list(TRAIN),
         "validation": VAL,
@@ -81,6 +82,7 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
         device=device,
         run=asdict(run),
         freeze_epochs=8 if pretrained else 0,
+        enforced_recall=args.enforced_recall,
     )
     done.write_text(json.dumps(summary, indent=2))
     return path
@@ -128,11 +130,19 @@ def parse_args(argv=None):
     )
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument(
+        "--enforced-recall",
+        type=float,
+        default=DEFAULT_RECALL,
+        help="Minimum validation recall for checkpoint selection and calibration (default: %(default)s)",
+    )
+    parser.add_argument(
         "--epochs", type=int, help="Override epoch limit for all newly trained stages"
     )
     args = parser.parse_args(argv)
     if args.depth <= 0 or args.batch_size < 1 or (args.epochs is not None and args.epochs < 1):
         parser.error("depth, batch size and epochs must be positive")
+    if not 0 < args.enforced_recall <= 1:
+        parser.error("--enforced-recall must be in (0, 1]")
     if args.model != "multimodal" and (args.vision_root or args.arborist_root):
         parser.error("pretrained roots are only used for multimodal training")
     return args
