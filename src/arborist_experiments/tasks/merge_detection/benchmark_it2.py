@@ -45,12 +45,13 @@ def benchmark_sites(directory: Path):
             indices.append(index_by_node[node])
         neurons[neuron_id] = {"indices": indices, "gt_xyz": ground_truth[neuron_id]}
 
-    # Keep the graph roots and site metadata in exactly the same order.
+    # Keep the graph roots and site data in exactly the same order.
     roots = list(index_by_node)
     sites = [
         {"swc_id": graph.node_swc_id(node), "xyz": graph.node_xyz[node].tolist()} for node in roots
     ]
-    return graph, roots, sites, {"neurons": neurons, "overlap_radius_um": OVERLAP_RADIUS_UM}
+    metadata = {"neurons": neurons, "overlap_radius_um": OVERLAP_RADIUS_UM}
+    return graph, roots, sites, metadata
 
 
 def _load_ground_truth(path: Path) -> dict:
@@ -213,11 +214,11 @@ def evaluate_it2(
     for target in (95, 96):
         cutoffs[f"reach{target}"] = _reach_threshold(gt_scores, reachable, target / 100)
 
-    rows = []
+    threshold_metrics = []
     for tag, threshold in cutoffs.items():
         detections = counts(gt_scores, false_scores, reachable, threshold)
-        rows.append(dict(metrics, tag=tag, thr=threshold, **detections))
-    return rows
+        threshold_metrics.append(dict(metrics, tag=tag, thr=threshold, **detections))
+    return threshold_metrics
 
 
 def _ranking_metrics(results: list[Neuron]) -> dict:

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 import json
 from pathlib import Path
+from typing import ClassVar
 
 from neuron_proofreader.configs import GraphConfig, ImageConfig
 from neuron_proofreader.fragments_graph import FragmentsGraph
@@ -21,13 +22,14 @@ from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
 from .benchmark_it2 import benchmark_sites
 from .experiment import BENCHMARK, TEST, TRAIN, VAL
 
+SPLIT_BY_BRAIN = dict.fromkeys(TRAIN, "train") | {VAL: "val", TEST: "test"}
+PACK_NAMES = (*SPLIT_BY_BRAIN, BENCHMARK)
 PATCH_SHAPE = (96, 96, 96)
 TRAIN_WINDOW = (106, 106, 106)  # Allow a five-voxel shift in either direction.
 
 
 def _load_curated_brain(brain: str, directory: Path) -> BrainDataset:
-    """Snap annotations to the fragment graph and freeze the negative pool."""
-    is_train = brain in TRAIN
+    """Snap curated annotations to the fragment graph."""
     graph_config = GraphConfig(
         anisotropy=(0.748, 0.748, 1.0),
         min_cable_length=40,
@@ -35,41 +37,48 @@ def _load_curated_brain(brain: str, directory: Path) -> BrainDataset:
         prune_depth=20,
         use_anisotropy=False,
     )
-    dataset = BrainDataset(
+    return BrainDataset(
         brain,
         str(directory),
         str(directory / "fragments/world"),
         graph_config=graph_config,
         annotated_only=brain == "715345",
         random_nonmerge_site_prob=0,
-        rebalance_classes=is_train,
+        rebalance_classes=brain in TRAIN,
         class_ratios=(1.0, 1.0),
     )
-
-    # Freeze the same negative pool for all model variants.
-    negatives_per_merge = 5 if is_train else 4
-    dataset.freeze_nonmerge_sites(negatives_per_merge, seed=int(brain))
-    return dataset
 
 
 @dataclass
 class Sites:
-    """Keep a single ordered list of graph roots for both modalities."""
+    """Keep site data in graph-node order for both modalities.
+
+    Each entry in data describes one node. Metadata describes the whole pack:
+    the curated split or the IT2 neuron annotations and overlap radius.
+    """
+
+    # Target pool sizes. Training resamples each epoch; evaluation uses every site.
+    NEGATIVES_PER_MERGE: ClassVar[dict[str, int]] = {"train": 5, "val": 4, "test": 4}
 
     graph: FragmentsGraph
     nodes: list[int]
-    rows: list[dict]
+    data: list[dict]
     metadata: dict
 
     @classmethod
     def curated(cls, brain: str, directory: Path) -> "Sites":
         """List annotated merges first, then the fixed non-merge sites."""
+        # Freeze the same negative pool for all model variants.
+        split = SPLIT_BY_BRAIN[brain]
         dataset = _load_curated_brain(brain, directory)
-        nodes, rows = [], []
+        dataset.freeze_nonmerge_sites(cls.NEGATIVES_PER_MERGE[split], seed=int(brain))
+
+        # Keep labels and coordinates in graph-node order.
+        nodes, data = [], []
         for label, sites in [(1, dataset.merge_sites), (0, dataset.nonmerge_sites)]:
             for site in sites.itertuples(index=False):
                 nodes.append(int(site.node))
-                rows.append(
+                data.append(
                     {
                         "label": label,
                         "is_annotated": site.filename != "random",
@@ -77,13 +86,8 @@ class Sites:
                     }
                 )
 
-        if brain in TRAIN:
-            split = "train"
-        elif brain == VAL:
-            split = "val"
-        else:
-            split = "test"
-        return cls(dataset.graph, nodes, rows, {"split": split})
+        metadata = {"split": split}
+        return cls(dataset.graph, nodes, data, metadata)
 
     def save(self, root: Path, name: str, img: str, depths: list[int]) -> None:
         """Read each patch once and reuse its center at every graph radius."""
@@ -96,7 +100,7 @@ class Sites:
         reader = DetectionPatchLoader(self.graph, config)
         patches = self.read_patches(reader, window)
         voxels = write_patch_pack(
-            root, name, window, PATCH_SHAPE, self.rows, patches, self.metadata
+            root, name, window, PATCH_SHAPE, self.data, patches, self.metadata
         )
 
         # Finish one graph pack before allocating the next.
@@ -128,7 +132,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--packs", required=True, type=Path)
     parser.add_argument("--depths", nargs="+", type=int, default=[256])
-    parser.add_argument("--brains", nargs="+", choices=(*TRAIN, VAL, TEST, BENCHMARK))
+    parser.add_argument("--brains", nargs="+", choices=PACK_NAMES)
     return parser
 
 
@@ -150,7 +154,7 @@ def main(argv=None):
 
     manifest = json.loads(args.manifest.read_text())
     for name in args.brains or manifest:
-        if name not in (*TRAIN, VAL, TEST, BENCHMARK):
+        if name not in PACK_NAMES:
             parser.error(f"Unknown pack {name}")
         spec = manifest[name]
         directory = args.manifest.parent / spec["directory"]

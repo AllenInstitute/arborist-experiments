@@ -109,10 +109,10 @@ def main(argv=None):
     neurons = load_neurons(args.packs, args.benchmark_dir)
 
     # Keep the caller's checkpoint order in the per-seed report.
-    rows = []
+    run_metrics = []
     for path in args.checkpoints:
-        rows.extend(score_run(path, args.packs, args.batch_size, device, neurons))
-    results = pd.DataFrame(rows)
+        run_metrics.extend(score_run(path, args.packs, args.batch_size, device, neurons))
+    results = pd.DataFrame(run_metrics)
     if results.duplicated(GROUP_KEYS + ["seed"]).any():
         parser.error("duplicate model/arm/depth/seed in checkpoint list")
     _save_results(results, args.output)
