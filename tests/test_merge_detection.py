@@ -22,6 +22,7 @@ from neuron_proofreader.models.proofreading_models import MergeModel
 from neuron_proofreader.models.vision_models import CNN3D, ResNet3D18
 from neuron_proofreader.utils.ml_util import BinaryMetricAccumulator, TensorDict
 
+from arborist_experiments.tasks.merge_detection import train
 from arborist_experiments.tasks.merge_detection.experiment import TRAIN, VAL, Pretrained, Run
 
 
@@ -213,6 +214,12 @@ def test_encoder_can_be_reused_without_the_merge_head(tmp_path):
             torch.testing.assert_close(restored(img, graphs), expected)
 
 
+@pytest.mark.parametrize("floor", [0.0, -0.5, 1.1, float("nan")])
+def test_reject_invalid_recall_floors(floor):
+    with pytest.raises(SystemExit):
+        train.parse_args(["--packs", "data", "--output", "out", "--enforced-recall", str(floor)])
+
+
 def test_val_cutoff_and_f1_use_the_same_operating_point():
     scores = torch.tensor([0.9, 0.8, 0.7, 0.6, 0.5, 0.4])
     labels = torch.tensor([1, 0, 0, 1, 1, 0])
@@ -234,6 +241,47 @@ def test_no_cutoff_when_precision_is_unattainable():
     stats = metrics.compute(min_precision=0.95)
     assert stats["f1_at_precision"] == 0
     assert "threshold" not in stats
+
+
+def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypatch):
+    # A small ResNet keeps the full three-stage CPU test lightweight.
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(
+        train,
+        "ResNet3D18",
+        lambda input_shape: ResNet3D18(
+            input_shape=input_shape, channels=(4, 8, 16, 32), layers=(1, 1, 1, 1)
+        ),
+    )
+    for name in (*TRAIN, VAL):
+        _stage(tmp_path, name)
+    out = tmp_path / "runs"
+    args = ["--packs", str(tmp_path), "--output", str(out), "--epochs", "1"]
+    assert train.parse_args(args).enforced_recall == 0.95
+    train.main([*args, "--enforced-recall", "0.96"])
+    with pytest.raises(ValueError, match="settings missing or changed"):
+        train.main(args)
+    assert {d.name for d in out.iterdir()} == {
+        "resnet3d_s0",
+        "flat5_d256_s0",
+        "resnet3d_flat5_d256_s0",
+    }
+    checkpoint = out / "resnet3d_flat5_d256_s0/best.pth"
+    model, state = load_detector(checkpoint)
+    for stage in out.iterdir():
+        config = json.loads((stage / "run_config.json").read_text())
+        metrics = [json.loads(line) for line in (stage / "metrics.jsonl").read_text().splitlines()]
+        assert config["enforced_recall"] == 0.96
+        assert all(row["enforced_recall"] == 0.96 for row in metrics)
+    assert state["enforced_recall"] == 0.96
+    assert 0 <= state["val_threshold"] <= 1
+    assert not any(key.startswith("val_threshold_") for key in state)
+    proofreader = MergeModel.load(checkpoint).eval()
+    batch = TensorDict(img=torch.randn(2, 2, 16, 16, 16), graph=_graphs())
+    with torch.no_grad():
+        logits = model(batch["img"], batch["graph"])
+        assert logits.shape == (2, 1)
+        torch.testing.assert_close(proofreader(batch), logits)
 
 
 @pytest.mark.parametrize("split", ["val", "test"])
