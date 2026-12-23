@@ -4,11 +4,9 @@ import torch
 from arborist.data.datasets import build_tree_sample
 from arborist_experiments.baselines.morphvae import MorphVAE, sample_vmf, walks
 from arborist_experiments.baselines.morphvae.pretrain import pretrain
-from arborist_experiments.tasks.merge_proofreading import (
-    GraphEncoderFactory,
-    LearnedMergeDetector,
-    build_detector,
-)
+from arborist_experiments.tasks.merge_detection.detectors import LearnedMergeDetector
+from arborist_experiments.tasks.merge_detection.factory import GraphEncoderFactory
+from arborist_experiments.tasks.merge_detection.registry import build_detector
 
 
 def make_tree_sample(n_pts=10, seed=0):

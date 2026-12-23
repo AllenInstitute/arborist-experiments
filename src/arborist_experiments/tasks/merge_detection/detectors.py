@@ -14,7 +14,7 @@ import torch.nn as nn
 from arborist.utils.util import write_json
 from neuron_proofreader.utils.ml_util import FeedForwardNet
 
-from arborist_experiments.tasks.merge_proofreading.factory import GraphEncoderFactory
+from .factory import GraphEncoderFactory
 
 
 def _qualname(obj):
