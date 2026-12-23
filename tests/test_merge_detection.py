@@ -13,12 +13,13 @@ from neuron_proofreader.machine_learning.patch_transforms import (
     PatchTransform,
 )
 from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
+from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 from neuron_proofreader.models.vision_models import CNN3D, ResNet3D18
+from neuron_proofreader.utils.ml_util import TensorDict
 
 from arborist_experiments.tasks.merge_detection import models, packs, train
 from arborist_experiments.tasks.merge_detection.batches import batches
 from arborist_experiments.tasks.merge_detection.it2 import align_neurons, evaluate_it2
-from arborist_experiments.tasks.merge_detection.multimodal import MultimodalArborist
 
 
 def _trees():
@@ -124,11 +125,14 @@ def test_fusion_accepts_another_proofreader_encoder(tmp_path):
     vision = CNN3D((2, 16, 16, 16), base_channels=4, depth=3, use_output_head=False)
     model = MultimodalArborist(vision).eval()
     path = tmp_path / "fusion.pth"
-    torch.save({"state_dict": model.state_dict(), "config": model.config}, path)
+    model.save(path)
     restored, _ = models.load_model(path, vision_factory=CNN3D.from_config)
+    proofreader = MultimodalArborist.load(path).eval()
     img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
     with torch.no_grad():
-        torch.testing.assert_close(restored(img, trees), model(img, trees))
+        expected = model(img, trees)
+        torch.testing.assert_close(restored(img, trees), expected)
+        torch.testing.assert_close(proofreader(TensorDict(img=img, tree_sample=trees)), expected)
 
 
 def test_it2_realigns_existing_packs_by_fragment_and_position():
@@ -177,6 +181,12 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
         "flat5_d256_s0",
         "resnet3d_flat5_d256_s0",
     }
-    model, state = models.load_model(out / "resnet3d_flat5_d256_s0/best.pth")
+    checkpoint = out / "resnet3d_flat5_d256_s0/best.pth"
+    model, state = models.load_model(checkpoint)
     assert 0 <= state["val_threshold_96"] <= state["val_threshold_95"] <= 1
-    assert model(torch.randn(2, 2, 16, 16, 16), _trees()).shape == (2, 1)
+    proofreader = MultimodalArborist.load(checkpoint).eval()
+    batch = TensorDict(img=torch.randn(2, 2, 16, 16, 16), tree_sample=_trees())
+    with torch.no_grad():
+        logits = model(batch["img"], batch["tree_sample"])
+        assert logits.shape == (2, 1)
+        torch.testing.assert_close(proofreader(batch), logits)

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from arborist.models.arborist import ArboristEncoder
+from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 import torch
 from torch import nn
 
@@ -17,13 +18,7 @@ def arborist_kwargs_for_arm(arm: str, overrides: Mapping[str, Any] | None = None
         raise ValueError(f"Unknown Arborist arm: {arm!r}")
     pooling, layers = ARBORIST_ARMS[arm]
     return {
-        "curve_latent_dim": 64,
-        "curve_nodes_per_token": 5,
-        "curve_d_token": 64,
-        "curve_d_ff": 128,
-        "curve_n_layers": 4,
-        "graph_d_ff": 128,
-        "graph_n_local_layers": 2,
+        **MultimodalArborist.DEFAULT_ARBORIST_KWARGS,
         "graph_pooling": pooling,
         "graph_n_layers": layers,
         **(overrides or {}),

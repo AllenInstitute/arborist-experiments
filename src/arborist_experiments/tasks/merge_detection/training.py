@@ -5,12 +5,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 import json
 
+from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 from neuron_proofreader.utils.ml_util import BinaryMetricAccumulator, inference_autocast
 import torch
 from torch import nn
 
 from .batches import Batch, batches
-from .multimodal import MultimodalArborist
 
 
 @dataclass(frozen=True)

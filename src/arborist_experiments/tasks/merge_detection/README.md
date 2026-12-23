@@ -9,9 +9,9 @@ uv sync --python 3.11
 uv run train-multimodal-arborist --packs /data/packs --output /results/merge
 ```
 
-Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms`, `merge_proofreading.merge_sites` and `models.vision_models.ResNet3D18`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
+Use a CUDA-enabled PyTorch installation for real training. The CLI also runs on CPU for small checks. Use `AllenInstitute/arborist` with packed tree positions and `AllenInstitute/neuron-proofreader` with `machine_learning.patch_transforms`, `merge_proofreading.merge_sites` and `models.multimodal_arborist.MultimodalArborist`. If you previously installed the old proofreader, refresh it with `uv sync --upgrade-package neuron-proofreader`. Keep your resolved environment and staged inputs fixed when comparing runs.
 
-The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then [the residual fusion model](multimodal.py). It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
+The default is **flat5, 256 µm, seed 0**. [train.py](train.py) trains ResNet-3D, then Arborist with a linear head, then `MultimodalArborist` from **neuron-proofreader**. It does not train the other models. The final checkpoint is `/results/merge/resnet3d_flat5_d256_s0/best.pth`.
 
 **Already have the two pretrained models?** Skip their training entirely:
 
@@ -22,12 +22,25 @@ uv run train-multimodal-arborist --packs /data/packs --output /results/fusion \
 
 These roots must contain `resnet3d_s0/best.pth` and `flat5_d256_s0/best.pth`, respectively. Each seed uses its matching weights. Supplying only one root trains the other model. Rerunning the same command reuses completed stages with matching settings. Interrupted stages restart from the beginning; use a fresh output directory when changing data or replacing checkpoints in place.
 
+## Load the trained model for proofreading
+
+The fused checkpoint contains both encoders and both readouts. Only `neuron-proofreader` and its dependencies are needed for inference, not this repository or the two pretraining runs.
+
+```python
+from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
+
+model = MultimodalArborist.load("/results/merge/resnet3d_flat5_d256_s0/best.pth")
+model = model.to("cuda").eval()
+```
+
+`model(batch)` expects `img` and `tree_sample` in the proofreader batch. `model(img, trees)` gives the same logits. Use the same input preparation as training: 96³ adaptive-asinh patches with the skeleton mask, and trees at the selected radius (default 256 µm). Loading weights does not change the pipeline's preprocessing or search settings.
+
 ## Where to make changes
 
 | Concern | Source |
 |---|---|
 | Select the model, seed and pretrained checkpoints | [train.py](train.py) |
-| Change the residual fusion or freezing behavior | [multimodal.py](multimodal.py) |
+| Change the residual fusion or freezing behavior | `neuron_proofreader.models.multimodal_arborist` |
 | Change the Arborist arms | [morphology.py](morphology.py) |
 | Change the image encoder | `neuron_proofreader.models.vision_models` (`ResNet3D18` or `CNN3D`) |
 | Load a trained detector or warm-start fusion | [models.py](models.py) |

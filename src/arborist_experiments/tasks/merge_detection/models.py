@@ -3,12 +3,12 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 from neuron_proofreader.models.vision_models import ResNet3D18
 import torch
 from torch import nn
 
 from .morphology import ArboristClassifier, arborist_kwargs_for_arm, load_arborist_weights
-from .multimodal import MultimodalArborist
 
 
 def warm_start(
@@ -37,42 +37,22 @@ def warm_start(
     return model
 
 
-def _legacy_fusion(config: dict) -> MultimodalArborist:
-    """Recover the image encoder settings stored inline in earlier fused runs."""
-    vision = ResNet3D18(
-        input_shape=config["input_shape"],
-        channels=config["resnet_channels"],
-        layers=config["resnet_layers"],
-        dropout=config["dropout"],
-        include_head=False,
-    )
-    return MultimodalArborist(
-        vision,
-        dropout=config["dropout"],
-        modality_dropout=config["modality_dropout"],
-        arborist_kwargs=config["arborist_kwargs"],
-    )
-
-
 def load_model(
     path: Path,
     device: str = "cpu",
     *,
-    vision_factory: Callable[[dict], nn.Module] = ResNet3D18.from_config,
+    vision_factory: Callable[[dict], nn.Module] | None = None,
 ) -> tuple[nn.Module, dict]:
     """Reload a detector, optionally supplying a custom encoder constructor."""
     state = torch.load(path, weights_only=True, map_location="cpu")
-    cfg = dict(state["config"])
-    kind = cfg.pop("model_type")
+    cfg = state["config"]
+    kind = cfg["model_type"]
     if kind == "GraphOnly":
         model = ArboristClassifier(cfg["arborist"])
     elif kind == "resnet3d":
-        model = ResNet3D18.from_config(state["config"])
-    elif kind == "multimodal_arborist":
-        vision = vision_factory(cfg.pop("vision"))
-        model = MultimodalArborist(vision, **cfg)
-    elif kind == "multimodal_resnet3d_arborist_v2":
-        model = _legacy_fusion(cfg)
+        model = ResNet3D18.from_config(cfg)
+    elif kind in ("multimodal_arborist", "multimodal_resnet3d_arborist_v2"):
+        model = MultimodalArborist.from_config(cfg, vision_factory=vision_factory)
     else:
         raise ValueError(f"Unsupported merge detector: {kind!r}")
     model.load_state_dict(state.pop("state_dict"))
