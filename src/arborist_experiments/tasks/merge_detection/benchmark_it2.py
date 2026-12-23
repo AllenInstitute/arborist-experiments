@@ -4,6 +4,7 @@ import ast
 from collections import defaultdict
 import csv
 from dataclasses import dataclass
+from itertools import chain
 import json
 from pathlib import Path
 
@@ -108,8 +109,8 @@ def _candidate_nodes(graph, branches_by_swc: dict, fragment_ids: list[str], trac
 
     if not nodes or not len(trace_xyz):
         return []
-    distances, _ = KDTree(trace_xyz).query(graph.node_xyz[nodes])
-    return [node for node, distance in zip(nodes, distances) if distance <= DIST_TO_TRACE_UM]
+    dists, _ = KDTree(trace_xyz).query(graph.node_xyz[nodes])
+    return [node for node, dist in zip(nodes, dists) if dist <= DIST_TO_TRACE_UM]
 
 
 def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> dict:
@@ -119,7 +120,7 @@ def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> di
         return site["swc_id"], tuple(round(float(coord), 2) for coord in site["xyz"])
 
     # Require a one-to-one match before reordering any neuron.
-    idx_by_site = {site_key(site): idx for idx, site in enumerate(sites)}
+    idx_by_site = {site_key(site): i for i, site in enumerate(sites)}
     reference_keys = [site_key(site) for site in reference]
     if (
         len(idx_by_site) != len(sites)
@@ -131,7 +132,7 @@ def align_neurons(sites: list[dict], reference: list[dict], neurons: dict) -> di
     reference_to_pack = [idx_by_site[key] for key in reference_keys]
     aligned = {}
     for neuron_id, neuron in neurons.items():
-        idxs = [reference_to_pack[idx] for idx in neuron["indices"]]
+        idxs = [reference_to_pack[i] for i in neuron["indices"]]
         aligned[neuron_id] = {"gt_xyz": neuron["gt_xyz"], "indices": idxs}
     return aligned
 
@@ -154,9 +155,7 @@ class Neuron:
         site_kdtree = KDTree(xyz)
         gt_xyz = np.asarray(gt, dtype=float).reshape(-1, 3)
         matches = site_kdtree.query_ball_point(gt_xyz, ANNOTATION_MATCH_RADIUS_UM)
-        labels = np.zeros(len(xyz), dtype=bool)
-        for idxs in matches:
-            labels[idxs] = True
+        labels = np.bincount(list(chain.from_iterable(matches)), minlength=len(xyz)) > 0
 
         # Reachability is measured before suppression. Only surviving scores count as hits.
         kept = _nms(site_kdtree, scores)
@@ -175,11 +174,11 @@ def _nms(site_kdtree: KDTree, scores: np.ndarray) -> np.ndarray:
     nbs = site_kdtree.query_ball_tree(site_kdtree, NMS_RADIUS_UM)
     suppressed = np.zeros(len(scores), dtype=bool)
     kept = np.zeros(len(scores), dtype=bool)
-    for idx in np.argsort(-scores, kind="stable"):
-        if suppressed[idx]:
+    for i in np.argsort(-scores, kind="stable"):
+        if suppressed[i]:
             continue
-        kept[idx] = True
-        suppressed[nbs[idx]] = True
+        kept[i] = True
+        suppressed[nbs[i]] = True
     return kept
 
 
@@ -193,7 +192,7 @@ def evaluate_it2(
     results = []
     for neuron in neurons.values():
         idxs = neuron["indices"]
-        if any(idx < 0 or idx >= len(sites) for idx in idxs):
+        if any(i < 0 or i >= len(sites) for i in idxs):
             raise ValueError("IT2 neuron references an invalid patch index")
         results.append(Neuron.score(xyz[idxs], scores[idxs], neuron["gt_xyz"]))
 

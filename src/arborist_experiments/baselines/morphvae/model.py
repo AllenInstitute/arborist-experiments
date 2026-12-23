@@ -184,12 +184,12 @@ class MorphVAE(nn.Module):
             Shape (W,) index of the tree each walk belongs to.
         """
         paths, tree_idxs = [], []
-        for idx, tree_sample in enumerate(tree_samples):
+        for i, tree_sample in enumerate(tree_samples):
             paths_i = walks(tree_sample, self.walk_length)
             if len(paths_i) > self.n_walks:
                 paths_i = random.sample(paths_i, self.n_walks)
             paths.extend(p / self.unit for p in paths_i)
-            tree_idxs.extend([idx] * len(paths_i))
+            tree_idxs.extend([i] * len(paths_i))
         device = self.to_latent.weight.device
         trg, mask = collate_curves(paths, device=device)
         src, _ = collate_curves([p[::-1] for p in paths], device=device)

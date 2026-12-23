@@ -37,9 +37,9 @@ def tree_graph(tree_sample):
     parents = [-1]
     distal = [0]
     n = 1
-    for k, curve in enumerate(tree_sample.curves):
-        anchor = distal[max(int(tree_sample.parents[k + 1]), 0)]
-        pts = tree_sample.endpoints[k + 1, 0] + np.cumsum(curve, axis=0)[1:]
+    for i, curve in enumerate(tree_sample.curves, start=1):
+        anchor = distal[max(int(tree_sample.parents[i]), 0)]
+        pts = tree_sample.endpoints[i, 0] + np.cumsum(curve, axis=0)[1:]
         if len(pts):
             xyz.append(pts)
             parents.extend([anchor, *range(n, n + len(pts) - 1)])
