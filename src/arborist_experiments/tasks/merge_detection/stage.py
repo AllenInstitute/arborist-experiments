@@ -57,8 +57,8 @@ class Sites:
     the curated split or the IT2 neuron annotations and overlap radius.
     """
 
-    # Target pool sizes. Training resamples each epoch; evaluation uses every site.
-    NEGATIVES_PER_MERGE: ClassVar[dict[str, int]] = {"train": 5, "val": 4, "test": 4}
+    # Training resamples from this pool each epoch; evaluation uses every site.
+    NEGATIVES_PER_MERGE: ClassVar[int] = 4
 
     graph: FragmentsGraph
     nodes: list[int]
@@ -69,9 +69,8 @@ class Sites:
     def curated(cls, brain: str, directory: Path) -> "Sites":
         """List annotated merges first, then the fixed non-merge sites."""
         # Freeze the same negative pool for all model variants.
-        split = SPLIT_BY_BRAIN[brain]
         dataset = _load_curated_brain(brain, directory)
-        dataset.freeze_nonmerge_sites(cls.NEGATIVES_PER_MERGE[split], seed=int(brain))
+        dataset.freeze_nonmerge_sites(cls.NEGATIVES_PER_MERGE, seed=int(brain))
 
         # Keep labels and coordinates in graph-node order.
         nodes, data = [], []
@@ -86,7 +85,7 @@ class Sites:
                     }
                 )
 
-        metadata = {"split": split}
+        metadata = {"split": SPLIT_BY_BRAIN[brain]}
         return cls(dataset.graph, nodes, data, metadata)
 
     def save(self, root: Path, name: str, img: str, depths: list[int]) -> None:
