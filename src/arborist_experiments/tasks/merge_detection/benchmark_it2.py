@@ -12,7 +12,7 @@ from scipy.spatial import KDTree
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 OVERLAP_RADIUS_UM = 10.0
-MATCH_RADIUS_UM = 25.0
+ANNOTATION_MATCH_RADIUS_UM = 25.0
 NMS_RADIUS_UM = 8.0
 
 
@@ -152,7 +152,7 @@ class Neuron:
         # A candidate is positive for AUC if it is close to any annotated merge.
         site_tree = KDTree(xyz)
         gt_xyz = np.asarray(gt, dtype=float).reshape(-1, 3)
-        matches = site_tree.query_ball_point(gt_xyz, MATCH_RADIUS_UM)
+        matches = site_tree.query_ball_point(gt_xyz, ANNOTATION_MATCH_RADIUS_UM)
         labels = np.zeros(len(xyz), dtype=bool)
         for indices in matches:
             labels[indices] = True
