@@ -69,8 +69,8 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     np.random.seed(run.seed)
     torch.manual_seed(run.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    training, validation = run.loaders(args.packs, args.batch_size)
-    model = _initialize(run, training.packs[0].patch_shape, pretrained)
+    train_loader, val_loader = run.loaders(args.packs, args.batch_size)
+    model = _initialize(run, train_loader.packs[0].patch_shape, pretrained)
     settings.write_text(json.dumps(config, indent=2))
 
     # Train this stage using the benchmark's validation recall floor.
@@ -83,7 +83,7 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
         freeze_epochs=8 if pretrained else 0,
         enforced_recall=args.enforced_recall,
     )
-    summary = trainer.run(training, validation, run_metadata=asdict(run))
+    summary = trainer.run(train_loader, val_loader, run_metadata=asdict(run))
     done.write_text(json.dumps(summary, indent=2))
     return path
 

@@ -225,7 +225,7 @@ def test_reject_invalid_recall_floors(floor):
         train.parse_args(["--packs", "data", "--output", "out", "--enforced-recall", str(floor)])
 
 
-def test_validation_cutoff_and_f1_use_the_same_operating_point():
+def test_val_cutoff_and_f1_use_the_same_operating_point():
     scores = torch.tensor([0.9, 0.8, 0.7, 0.6, 0.5, 0.4])
     labels = torch.tensor([1, 0, 0, 1, 1, 0])
     metrics = BinaryMetricAccumulator()
@@ -301,12 +301,12 @@ def test_training_rejects_mislabeled_packs(tmp_path, split):
 
 
 @pytest.mark.parametrize("model", ["resnet3d", "arborist", "multimodal"])
-def test_validation_is_ordered_and_repeatable(tmp_path, model):
+def test_val_loader_is_ordered_and_repeatable(tmp_path, model):
     for brain in (*TRAIN, VAL):
         _stage(tmp_path, brain)
-    _, validation = Run(model, 0).loaders(tmp_path, 2)
+    _, val_loader = Run(model, 0).loaders(tmp_path, 2)
     for _ in range(2):
-        ((inputs, labels),) = validation
+        ((inputs, labels),) = val_loader
         assert labels.tolist() == [[0], [1]]
         if model != "arborist":
             img = inputs["img"] if model == "multimodal" else inputs
