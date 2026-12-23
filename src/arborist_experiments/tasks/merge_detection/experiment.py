@@ -68,15 +68,15 @@ class Run:
 class Pretrained:
     """The seed-matched checkpoints needed to start a fusion run."""
 
-    vision: Path
-    graph: Path
+    vision_model_path: Path
+    graph_model_path: Path
 
     def initialize(self, run: Run) -> MergeModel:
         """Warm-start the merge model from matching vision and graph checkpoints."""
-        vision = self._load_checkpoint(self.vision, run.seed)
-        graph = self._load_checkpoint(self.graph, run.seed)
-        self._check_graph_config(graph, run)
-        return warm_start(MergeModel, vision, graph)
+        vision_model = self._load_checkpoint(self.vision_model_path, run.seed)
+        graph_model = self._load_checkpoint(self.graph_model_path, run.seed)
+        self._check_graph_config(graph_model, run)
+        return warm_start(MergeModel, vision_model, graph_model)
 
     @staticmethod
     def _load_checkpoint(path: Path, seed: int) -> dict:
@@ -87,12 +87,12 @@ class Pretrained:
         return checkpoint
 
     @staticmethod
-    def _check_graph_config(graph: dict, run: Run) -> None:
+    def _check_graph_config(graph_model: dict, run: Run) -> None:
         """Check the graph radius and Arborist variant."""
-        if "run" in graph and graph["run"]["depth"] != run.depth:
+        if "run" in graph_model and graph_model["run"]["depth"] != run.depth:
             raise ValueError(f"Expected a graph checkpoint at depth {run.depth}")
 
-        config = graph["config"]["arborist"]
+        config = graph_model["config"]["arborist"]
         arm = (config["graph_pooling"], config["graph_n_layers"])
         if arm != ARBORIST_ARMS[run.arm]:
             raise ValueError(f"Expected a {run.arm} graph checkpoint")
