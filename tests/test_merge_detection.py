@@ -14,6 +14,7 @@ from neuron_proofreader.machine_learning.patch_transforms import (
 )
 from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
 from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
+from neuron_proofreader.models.proofreading_models import MergeModel
 from neuron_proofreader.models.vision_models import CNN3D, ResNet3D18
 from neuron_proofreader.utils.ml_util import TensorDict
 
@@ -113,7 +114,7 @@ def test_fusion_starts_at_mean_logit_and_freezes_batch_norm(tmp_path, arm):
         torch.testing.assert_close(fusion(img, trees), expected)
     fusion.set_backbones_frozen(True)
     fusion.train()
-    assert not fusion.vision.training and not fusion.arborist.training
+    assert not fusion.encoder.vision.training and not fusion.encoder.arborist.training
     assert not any(p.requires_grad for p in fusion.backbone_parameters())
     assert all(p.requires_grad for p in fusion.fusion_parameters())
     fusion.set_backbones_frozen(False)
@@ -123,16 +124,32 @@ def test_fusion_starts_at_mean_logit_and_freezes_batch_norm(tmp_path, arm):
 
 def test_fusion_accepts_another_proofreader_encoder(tmp_path):
     vision = CNN3D((2, 16, 16, 16), base_channels=4, depth=3, use_output_head=False)
-    model = MultimodalArborist(vision).eval()
+    model = MergeModel(encoder=MultimodalArborist(vision)).eval()
     path = tmp_path / "fusion.pth"
     model.save(path)
     restored, _ = models.load_model(path, vision_factory=CNN3D.from_config)
-    proofreader = MultimodalArborist.load(path).eval()
+    proofreader = MergeModel.load(path).eval()
     img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
     with torch.no_grad():
         expected = model(img, trees)
         torch.testing.assert_close(restored(img, trees), expected)
         torch.testing.assert_close(proofreader(TensorDict(img=img, tree_sample=trees)), expected)
+
+
+def test_encoder_can_be_reused_without_the_merge_head(tmp_path):
+    vision = CNN3D((2, 16, 16, 16), base_channels=4, depth=3, use_output_head=False)
+    encoder = MultimodalArborist(vision).eval()
+    model = MergeModel(encoder=encoder).eval()
+    model.save(tmp_path / "model.pth")
+    encoder.save(tmp_path / "encoder.pth")
+
+    img, trees = torch.randn(2, 2, 16, 16, 16), _trees()
+    with torch.no_grad():
+        expected = encoder(img, trees)
+        assert expected.fused.shape == (2, encoder.feature_dim)
+        for name in ("model.pth", "encoder.pth"):
+            restored = MultimodalArborist.load(tmp_path / name).eval()
+            torch.testing.assert_close(restored(img, trees), expected)
 
 
 def test_it2_realigns_existing_packs_by_fragment_and_position():
@@ -184,7 +201,7 @@ def test_one_command_pretrains_and_reloads_without_test_brain(tmp_path, monkeypa
     checkpoint = out / "resnet3d_flat5_d256_s0/best.pth"
     model, state = models.load_model(checkpoint)
     assert 0 <= state["val_threshold_96"] <= state["val_threshold_95"] <= 1
-    proofreader = MultimodalArborist.load(checkpoint).eval()
+    proofreader = MergeModel.load(checkpoint).eval()
     batch = TensorDict(img=torch.randn(2, 2, 16, 16, 16), tree_sample=_trees())
     with torch.no_grad():
         logits = model(batch["img"], batch["tree_sample"])

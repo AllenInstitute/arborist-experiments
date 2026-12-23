@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 import json
 
-from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
+from neuron_proofreader.models.proofreading_models import MergeModel
 from neuron_proofreader.utils.ml_util import BinaryMetricAccumulator, inference_autocast
 import torch
 from torch import nn
@@ -67,7 +67,7 @@ def autocast(device: str):
 def training_loss(model: nn.Module, batch: Batch, frozen: bool) -> torch.Tensor:
     """Use auxiliary branch losses only while fine-tuning both backbones."""
     bce = nn.functional.binary_cross_entropy_with_logits
-    if not isinstance(model, MultimodalArborist):
+    if not isinstance(model, MergeModel):
         return bce(model(*batch.inputs).float(), batch.labels)
 
     fused, vision, tree = model.forward_with_aux(*batch.inputs)
