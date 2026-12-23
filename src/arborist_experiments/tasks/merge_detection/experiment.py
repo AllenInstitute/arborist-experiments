@@ -68,20 +68,31 @@ class Run:
 class Pretrained:
     """The seed-matched checkpoints needed to start a fusion run."""
 
-    vision: Path
-    graph: Path
+    vision_model_path: Path
+    graph_model_path: Path
 
-    def initialize(self, run: Run):
-        """Check the requested seed, radius and arm before combining weights."""
-        vision = torch.load(self.vision, weights_only=True, map_location="cpu")
-        graph = torch.load(self.graph, weights_only=True, map_location="cpu")
-        for checkpoint in (vision, graph):
-            if "run" in checkpoint and checkpoint["run"]["seed"] != run.seed:
-                raise ValueError(f"Expected checkpoints for seed {run.seed}")
-        if "run" in graph and graph["run"]["depth"] != run.depth:
+    def initialize(self, run: Run) -> MergeModel:
+        """Warm-start the merge model from matching vision and graph checkpoints."""
+        vision_model = self._load_checkpoint(self.vision_model_path, run.seed)
+        graph_model = self._load_checkpoint(self.graph_model_path, run.seed)
+        self._check_graph_config(graph_model, run)
+        return warm_start(MergeModel, vision_model, graph_model)
+
+    @staticmethod
+    def _load_checkpoint(path: Path, seed: int) -> dict:
+        """Load weights on CPU and check the seed when run metadata is available."""
+        checkpoint = torch.load(path, weights_only=True, map_location="cpu")
+        if "run" in checkpoint and checkpoint["run"]["seed"] != seed:
+            raise ValueError(f"Expected checkpoints for seed {seed}")
+        return checkpoint
+
+    @staticmethod
+    def _check_graph_config(graph_model: dict, run: Run) -> None:
+        """Check the graph radius and Arborist variant."""
+        if "run" in graph_model and graph_model["run"]["depth"] != run.depth:
             raise ValueError(f"Expected a graph checkpoint at depth {run.depth}")
-        graph_config = graph["config"]["arborist"]
-        expected = run.arborist_kwargs
-        if any(graph_config[k] != expected[k] for k in ("graph_pooling", "graph_n_layers")):
+
+        config = graph_model["config"]["arborist"]
+        arm = (config["graph_pooling"], config["graph_n_layers"])
+        if arm != ARBORIST_ARMS[run.arm]:
             raise ValueError(f"Expected a {run.arm} graph checkpoint")
-        return warm_start(MergeModel, vision, graph)

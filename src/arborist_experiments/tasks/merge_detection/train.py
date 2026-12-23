@@ -26,7 +26,7 @@ def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
 
 def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
     """Record only settings relevant to this stage for safe reuse."""
-    parents = (pretrained.vision, pretrained.graph) if pretrained else ()
+    parents = (pretrained.vision_model_path, pretrained.graph_model_path) if pretrained else ()
     epochs = args.epochs or run.max_epochs
     config = {
         "model": run.model,
@@ -107,11 +107,11 @@ def train_multimodal(run: Run, args) -> Path:
             raise FileNotFoundError(path)
 
     # Reuse the same vision run across all graph arms and radii.
-    vision = Run("resnet3d", run.seed)
-    graph = Run("arborist", run.seed, run.arm, run.depth)
+    vision_run = Run("resnet3d", run.seed)
+    graph_run = Run("arborist", run.seed, run.arm, run.depth)
     pretrained = Pretrained(
-        vision=_backbone(vision, args.vision_root, args),
-        graph=_backbone(graph, args.arborist_root, args),
+        vision_model_path=_backbone(vision_run, args.vision_root, args),
+        graph_model_path=_backbone(graph_run, args.arborist_root, args),
     )
     return train(run, args, pretrained)
 
