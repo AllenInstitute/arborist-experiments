@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 
+from neuron_proofreader.machine_learning.finetuning import load_detector
 from neuron_proofreader.machine_learning.patch_transforms import (
     AdaptiveAsinh,
     IntensityAugmentation,
@@ -15,7 +16,6 @@ from neuron_proofreader.machine_learning.patch_transforms import (
 )
 from neuron_proofreader.merge_proofreading import merge_packs as packs
 from neuron_proofreader.merge_proofreading.merge_sites import sample_packed_sites
-from neuron_proofreader.merge_proofreading.training import load_detector
 from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
 from neuron_proofreader.models.proofreading_models import MergeModel

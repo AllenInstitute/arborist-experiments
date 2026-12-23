@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import random
 
+from neuron_proofreader.machine_learning.finetuning import StagedTrainer
 from neuron_proofreader.merge_proofreading.merge_packs import tree_pack_path
-from neuron_proofreader.merge_proofreading.training import DEFAULT_RECALL, fit
 from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
@@ -72,18 +72,18 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     training, validation = run.loaders(args.packs, args.batch_size)
     model = _initialize(run, training.packs[0].patch_shape, pretrained)
     settings.write_text(json.dumps(config, indent=2))
-    summary = fit(
+
+    # Train this stage using the benchmark's validation recall floor.
+    trainer = StagedTrainer(
         model,
-        training,
-        validation,
         directory,
         epochs=config["epochs"],
         patience=run.patience,
         device=device,
-        run=asdict(run),
         freeze_epochs=8 if pretrained else 0,
         enforced_recall=args.enforced_recall,
     )
+    summary = trainer.run(training, validation, run_metadata=asdict(run))
     done.write_text(json.dumps(summary, indent=2))
     return path
 
@@ -132,7 +132,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--enforced-recall",
         type=float,
-        default=DEFAULT_RECALL,
+        default=0.95,
         help="Minimum validation recall for checkpoint selection and calibration (default: %(default)s)",
     )
     parser.add_argument(

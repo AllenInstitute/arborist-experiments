@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from neuron_proofreader.machine_learning.finetuning import warm_start
 from neuron_proofreader.merge_proofreading.merge_packs import MergePack, PackedMergeLoader
-from neuron_proofreader.merge_proofreading.training import warm_start
 from neuron_proofreader.models.multimodal_arborist import MultimodalArborist
+from neuron_proofreader.models.proofreading_models import MergeModel
 import torch
 
 TRAIN = ("653159", "715345", "730902", "750318", "751473", "794491", "802449")
@@ -83,4 +84,4 @@ class Pretrained:
         expected = run.arborist_kwargs
         if any(tree[k] != expected[k] for k in ("graph_pooling", "graph_n_layers")):
             raise ValueError(f"Expected a {run.arm} morphology checkpoint")
-        return warm_start(vision, morph)
+        return warm_start(MergeModel, vision, morph)

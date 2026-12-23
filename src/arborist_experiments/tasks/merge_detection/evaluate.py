@@ -4,8 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
+from neuron_proofreader.machine_learning.finetuning import load_detector
 from neuron_proofreader.merge_proofreading.merge_packs import MergePack, PackedMergeLoader
-from neuron_proofreader.merge_proofreading.training import load_detector
 from neuron_proofreader.utils.ml_util import TensorDict, inference_autocast
 import numpy as np
 import pandas as pd
