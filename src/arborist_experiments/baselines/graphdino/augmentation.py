@@ -11,7 +11,7 @@ node jitter and translation.
 
 import numpy as np
 
-from arborist.data.augmentation import RandomJitter3D, RandomRotation3D
+from arborist.data.augmentation import sample_orthogonal_matrix
 from arborist_experiments.baselines.graphdino.graph import (
     subsample,
     take_nodes,
@@ -43,8 +43,7 @@ class GraphAugmentations:
         Default is True.
     seed : int, optional
         Seed of the branch deletion, subsampling and translation; jitter
-        and rotation come from arborist's transforms, which use the global
-        generators. Default is None.
+        and rotation use the global generators. Default is None.
     """
 
     def __init__(
@@ -60,8 +59,7 @@ class GraphAugmentations:
         self.jitter_sigma = jitter_sigma
         self.n_deleted_branches = n_deleted_branches
         self.translation_sigma = translation_sigma
-        self.jitter = RandomJitter3D(sigma=jitter_sigma, p=1)
-        self.rotate = RandomRotation3D(p=float(rotate))
+        self.rotate = rotate
         self.rng = np.random.default_rng(seed)
 
     def __call__(self, xyz, parents):
@@ -80,7 +78,13 @@ class GraphAugmentations:
         """
         xyz, parents = self.delete_branches(xyz, parents)
         xyz, parents = subsample(xyz, parents, self.n_nodes, self.rng)
-        xyz = self.jitter(self.rotate(xyz))
+
+        # Rotate about the centroid without mirroring, then jitter each node.
+        if self.rotate:
+            rotation = sample_orthogonal_matrix(axes=(), p_rot=1.0)
+            center = xyz.mean(axis=0)
+            xyz = (xyz - center) @ rotation.T + center
+        xyz = xyz + np.random.normal(0, self.jitter_sigma, xyz.shape)
         xyz = xyz + self.rng.normal(0, self.translation_sigma, 3)
         return xyz.astype(np.float32), parents
 

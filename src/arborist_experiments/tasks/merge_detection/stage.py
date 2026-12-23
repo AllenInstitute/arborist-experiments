@@ -1,4 +1,4 @@
-"""Prepare aligned site patches and rooted graphs from external SWCs and images."""
+"""Prepare aligned site patches and rooted trees from external SWCs and images."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,8 +12,8 @@ from neuron_proofreader.fragments_graph import FragmentsGraph
 from neuron_proofreader.machine_learning.image_dataloader import DetectionPatchLoader
 from neuron_proofreader.merge_proofreading.brain_dataset import BrainDataset
 from neuron_proofreader.merge_proofreading.merge_packs import (
-    graph_pack_path,
-    save_graph_pack,
+    save_tree_pack,
+    tree_pack_path,
     write_patch_pack,
 )
 from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
@@ -42,9 +42,6 @@ def _load_curated_brain(brain: str, directory: Path) -> BrainDataset:
         str(directory / "fragments/world"),
         graph_config=graph_config,
         annotated_only=brain == "715345",
-        random_nonmerge_site_prob=0,
-        rebalance_classes=brain in TRAIN,
-        class_ratios=(1.0, 1.0),
     )
 
 
@@ -101,9 +98,9 @@ class Sites:
             root, name, window, PATCH_SHAPE, self.data, patches, self.metadata
         )
 
-        # Finish one graph pack before allocating the next.
+        # Finish one tree pack before allocating the next.
         for depth in depths:
-            self._save_graphs(graph_pack_path(root, name, depth), depth, voxels)
+            self._save_trees(tree_pack_path(root, name, depth), depth, voxels)
 
     def read_patches(self, reader, shape):
         """Stream raw windows in site order with at most 16 reads outstanding."""
@@ -113,13 +110,13 @@ class Sites:
                 stop = start + 16
                 yield from pool.map(read, self.nodes[start:stop])
 
-    def _save_graphs(self, path: Path, depth: int, voxels: list[list[int]]) -> None:
-        """Extract rooted graphs in the same order as the image patches."""
-        graphs = [
+    def _save_trees(self, path: Path, depth: int, voxels: list[list[int]]) -> None:
+        """Extract rooted trees in the same order as the image patches."""
+        trees = [
             subgraph_to_tree_sample(self.graph.rooted_subgraph(node, depth), 0)
             for node in self.nodes
         ]
-        save_graph_pack(path, graphs, voxels)
+        save_tree_pack(path, trees, voxels)
 
 
 # --- Staging command ---

@@ -31,10 +31,9 @@ def tree_distances(tree_sample, distance="radial"):
         Shape (T,) float32; token 0 is the root with distance 0.
     """
     if distance == "radial":
-        return np.linalg.norm(tree_sample.endpoints[:, 1], axis=1).astype(np.float32)
+        return np.linalg.norm(tree_sample.positions.distal_xyz, axis=1).astype(np.float32)
     if distance == "path":
-        lengths = [0.0] + [np.linalg.norm(c, axis=1).sum() for c in tree_sample.curves]
-        return (tree_sample.cable + np.asarray(lengths)).astype(np.float32)
+        return tree_sample.positions.distal_cable
     raise ValueError(f"Unknown distance: {distance!r}. Expected 'radial' or 'path'.")
 
 
@@ -72,8 +71,7 @@ def persistence_barcode(tree_sample, distance="radial"):
         children[tree_sample.parents[k]].append(k)
 
     # Depth of each token's distal node
-    depth = tree_sample.hops.copy()
-    depth[1:] += 1
+    depth = tree_sample.positions.distal_hops
 
     # Compute persistence from distal to proximal
     bars = []

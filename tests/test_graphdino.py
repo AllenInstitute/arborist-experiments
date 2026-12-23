@@ -47,7 +47,7 @@ def test_tree_graph_matches_endpoints():
     assert len(xyz) == 1 + 5 * 29
     assert is_tree(parents)
     leaves = np.setdiff1d(np.arange(len(parents)), parents)
-    expected = sample.endpoints[[2, 4, 5], 1]
+    expected = sample.positions.distal_xyz[[2, 4, 5]]
     assert np.allclose(np.sort(xyz[leaves], axis=0), np.sort(expected, axis=0), atol=1e-4)
 
 
@@ -104,6 +104,7 @@ def test_encoder_in_detector():
     detector = LearnedMergeDetector(graph_encoder=encoder).eval()
     logits = detector(samples)
     assert logits.shape == (2, 1)
+    torch.testing.assert_close(detector({"tree_sample": samples}), logits)
     # Padding must not change the embedding of a graph
     assert torch.allclose(logits[1:], detector(samples[1:]), atol=1e-5)
     assert torch.allclose(logits[:1], detector(samples[:1]), atol=1e-5)
