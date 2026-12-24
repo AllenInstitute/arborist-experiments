@@ -23,7 +23,9 @@ from torch.utils.data import DataLoader, Dataset, get_worker_info
 
 from .augmentation import GraphAugmentations
 from .distillation import GraphDINOPretrainer
-from .graph import collate_graphs, subsample
+from ...tree_util import subsample
+from .graph import collate_graphs
+
 
 class ViewDataset(Dataset):
     """

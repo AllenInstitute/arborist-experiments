@@ -12,11 +12,8 @@ node jitter and translation.
 import numpy as np
 
 from arborist.data.augmentation import sample_orthogonal_matrix
-from .graph import (
-    subsample,
-    take_nodes,
-    terminal_branch_nodes,
-)
+from ...tree_util import subsample, take_nodes
+from .graph import terminal_branch_nodes
 
 
 class GraphAugmentations:

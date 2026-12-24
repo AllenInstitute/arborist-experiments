@@ -20,11 +20,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .graph import (
-    collate_graphs,
-    subsample,
-    tree_graph,
-)
+from ...tree_util import sample_trees
+from .graph import collate_graphs
 
 
 class ACAttention(nn.Module):
@@ -193,10 +190,5 @@ class GraphDINO(BaseModel):
         torch.Tensor
             Shape (B, d_token).
         """
-        graphs = []
-        for tree_sample in tree_samples:
-            # A fixed seed per graph makes the embeddings deterministic at
-            # inference, whatever else is in the batch
-            rng = self.rng if self.training else np.random.default_rng(0)
-            graphs.append(subsample(*tree_graph(tree_sample), self.n_nodes, rng))
+        graphs = sample_trees(tree_samples, self.n_nodes, self.rng if self.training else None)
         return self.encode_graphs(graphs)
