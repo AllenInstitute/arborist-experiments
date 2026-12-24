@@ -15,7 +15,7 @@ from arborist_experiments.baselines import neurd
 
 from .benchmark_it2 import DIST_TO_TRACE_UM, align_neurons, benchmark_sites, evaluate_it2
 from .detectors import HeuristicMergeDetector
-from .experiment import BENCHMARK, GRAPH_BASELINES, MODALITIES
+from .experiment import BENCHMARK, DEFAULT_SUBGRAPH_RADIUS, GRAPH_BASELINES, MODALITIES
 from .registry import build_learned_detector
 
 GROUP_KEYS = ["model", "arm", "depth", "tag"]
@@ -57,7 +57,8 @@ def score_run(path: Path, packs: Path, batch_size: int, device: str, neurons: di
     model, ckpt = _load_run(path, device)
     run = ckpt["run"]
     modality = MODALITIES[run["model"]]
-    pack = MergePack.open(packs, BENCHMARK, modality, run["depth"])
+    subgraph_radius = run["depth"]
+    pack = MergePack.open(packs, BENCHMARK, modality, subgraph_radius)
 
     # Run inference once, then evaluate every cutoff on the same scores.
     scores = _predict_sites(model, pack, batch_size, device)
@@ -70,16 +71,18 @@ def score_run(path: Path, packs: Path, batch_size: int, device: str, neurons: di
     return [dict(run, epoch=ckpt["epoch"], **result) for result in metrics]
 
 
-def score_neurd(depth: int, packs: Path, batch_size: int, device: str, neurons: dict) -> list[dict]:
+def score_neurd(
+    subgraph_radius: int, packs: Path, batch_size: int, device: str, neurons: dict
+) -> list[dict]:
     """Score the fixed NEURD rules without fitting a model or a threshold on IT2."""
     model = HeuristicMergeDetector(neurd.rule_margins, neurd.WEIGHTS).to(device).eval()
-    pack = MergePack.open(packs, BENCHMARK, "graph", depth)
+    pack = MergePack.open(packs, BENCHMARK, "graph", subgraph_radius)
     scores = _predict_sites(model, pack, batch_size, device)
 
     # NEURD fires strictly above 0.5; IT2 counts scores inclusively.
     cutoff = np.nextafter(np.float32(0.5), np.float32(1))
     metrics = evaluate_it2(pack.sites, neurons, scores, {"rule": float(cutoff)})
-    run = dict(model="neurd", seed=None, arm="-", depth=depth, epoch=None)
+    run = dict(model="neurd", seed=None, arm="-", depth=subgraph_radius, epoch=None)
     return [dict(run, **result) for result in metrics]
 
 
@@ -133,9 +136,10 @@ def _argument_parser() -> argparse.ArgumentParser:
         "--neurd",
         nargs="?",
         type=int,
-        const=256,
-        metavar="DEPTH",
-        help="Include the NEURD rules at this graph radius in µm (default: 256)",
+        const=DEFAULT_SUBGRAPH_RADIUS,
+        dest="neurd_subgraph_radius",
+        metavar="SUBGRAPH_RADIUS",
+        help="Include NEURD at this subgraph radius in µm (default: %(const)s)",
     )
     parser.add_argument(
         "--benchmark-dir", type=Path, help="IT2 root for existing packs without neuron metadata"
@@ -150,8 +154,10 @@ def _argument_parser() -> argparse.ArgumentParser:
 def main(argv=None):
     parser = _argument_parser()
     args = parser.parse_args(argv)
-    if args.batch_size < 1 or (args.neurd is not None and args.neurd < 1):
-        parser.error("batch size and graph radius must be positive")
+    if args.batch_size < 1 or (
+        args.neurd_subgraph_radius is not None and args.neurd_subgraph_radius < 1
+    ):
+        parser.error("batch size and subgraph radius must be positive")
 
     # Discover only completed runs. Explicit checkpoints retain the caller's order.
     ckpt_paths = args.ckpts or []
@@ -159,7 +165,7 @@ def main(argv=None):
         ckpt_paths = [p.with_name("best.pth") for p in sorted(args.runs.glob("*/done.json"))]
         if not ckpt_paths:
             parser.error(f"No completed runs in {args.runs}")
-    if not ckpt_paths and args.neurd is None:
+    if not ckpt_paths and args.neurd_subgraph_radius is None:
         parser.error("provide --runs, --checkpoints or --neurd")
 
     # Share the same annotated sites and scoring protocol across detectors.
@@ -168,8 +174,10 @@ def main(argv=None):
     run_metrics = []
     for ckpt_path in ckpt_paths:
         run_metrics.extend(score_run(ckpt_path, args.packs, args.batch_size, device, neurons))
-    if args.neurd is not None:
-        run_metrics.extend(score_neurd(args.neurd, args.packs, args.batch_size, device, neurons))
+    if args.neurd_subgraph_radius is not None:
+        run_metrics.extend(
+            score_neurd(args.neurd_subgraph_radius, args.packs, args.batch_size, device, neurons)
+        )
     results = pd.DataFrame(run_metrics)
     if results.duplicated(GROUP_KEYS + ["seed"]).any():
         parser.error("duplicate model/arm/depth/seed in checkpoint list")

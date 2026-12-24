@@ -13,6 +13,7 @@ TRAIN = ("653159", "715345", "730902", "750318", "751473", "794491", "802449")
 VAL = "789202"
 TEST = "794495"
 BENCHMARK = "794495_unet_it2_sparse"
+DEFAULT_SUBGRAPH_RADIUS = 256  # Skeleton path length in microns.
 
 GRAPH_BASELINES = ("graphdino", "morphvae", "tmd")
 MODALITIES = {
@@ -31,7 +32,11 @@ class Run:
     model: str
     seed: int
     arm: str = "flat5"
-    depth: int = 256
+    subgraph_radius: int = DEFAULT_SUBGRAPH_RADIUS
+
+    def to_metadata(self) -> dict:
+        """Keep the existing depth key in checkpoints and evaluation reports."""
+        return dict(model=self.model, seed=self.seed, arm=self.arm, depth=self.subgraph_radius)
 
     @property
     def name(self) -> str:
@@ -39,9 +44,9 @@ class Run:
             return f"{self.model}_s{self.seed}"
         if self.model in GRAPH_BASELINES:
             variant = "" if self.arm == "-" else f"_{self.arm}"
-            return f"{self.model}{variant}_d{self.depth}_s{self.seed}"
+            return f"{self.model}{variant}_d{self.subgraph_radius}_s{self.seed}"
         prefix = "resnet3d_" if self.model == "multimodal" else ""
-        return f"{prefix}{self.arm}_d{self.depth}_s{self.seed}"
+        return f"{prefix}{self.arm}_d{self.subgraph_radius}_s{self.seed}"
 
     @property
     def max_epochs(self) -> int:
@@ -65,9 +70,10 @@ class Run:
         """Open only training and validation brains, never test or IT2."""
         modality = MODALITIES[self.model]
         train = [
-            MergePack.open(root, brain, modality, self.depth, split="train") for brain in TRAIN
+            MergePack.open(root, brain, modality, self.subgraph_radius, split="train")
+            for brain in TRAIN
         ]
-        val = MergePack.open(root, VAL, modality, self.depth, split="val")
+        val = MergePack.open(root, VAL, modality, self.subgraph_radius, split="val")
         if train[0].patch_shape != val.patch_shape:
             raise ValueError("Training and validation packs must use the same crop")
         return PackedMergeLoader(train, batch_size, seed=self.seed), PackedMergeLoader([val], 32)
@@ -97,9 +103,9 @@ class Pretrained:
 
     @staticmethod
     def _check_graph_config(graph_model: dict, run: Run) -> None:
-        """Check the graph radius and Arborist variant."""
-        if "run" in graph_model and graph_model["run"]["depth"] != run.depth:
-            raise ValueError(f"Expected a graph checkpoint at depth {run.depth}")
+        """Check the subgraph radius and Arborist variant."""
+        if "run" in graph_model and graph_model["run"]["depth"] != run.subgraph_radius:
+            raise ValueError(f"Expected a graph checkpoint with radius {run.subgraph_radius} µm")
 
         config = graph_model["config"]["arborist"]
         arm = (config["graph_pooling"], config["graph_n_layers"])

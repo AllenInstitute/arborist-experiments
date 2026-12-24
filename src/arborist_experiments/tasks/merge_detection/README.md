@@ -10,7 +10,7 @@ If you already have staged packs, skip the first command. Otherwise, prepare the
 [manifest](#stage-the-data) below and make sure you can read the cloud images.
 
 ```bash
-uv run stage-merge --manifest manifest.json --packs packs --depths 256
+uv run stage-merge --manifest manifest.json --packs packs --subgraph-radii 256
 uv run train-merge --model multimodal --packs packs --output runs --seeds 0 1 2
 uv run evaluate-merge --packs packs --runs runs --output results
 ```
@@ -93,12 +93,23 @@ paths with your own. Use the image scale that matches the fragment coordinates.
   optional and does not substitute for the sparse IT2 pack.
 
 Staging writes a site index, memory-mapped raw images and masks, and a tree pack
-for each requested depth. Each `TreeSample` is rooted at one site in the fragment
+for each requested radius. Each `TreeSample` is rooted at one site in the fragment
 graph. The graph modality reads `pack.trees`; multimodal merge batches pair `img`
 with `tree_sample`. Allow about 3.57 MB per training site and 2.65 MB per
 evaluation site for the patches alone. Graph-only runs do not open the image arrays.
-Use `--depths 64 128 256` to stage multiple radii and `--depth 128` to train at one
-of them. To restage only IT2:
+
+The subgraph radius is the path length along the skeleton in µm, measured from
+the candidate site. Use `--subgraph-radii 64 128 256` to stage several radii and
+`--subgraph-radius 128` to train at one of them. The original flags `--depths`
+and `--depth` still work. Existing pack and run filenames are unchanged.
+
+**Match inference to training.** These experiments default to 256 µm, but
+`neuron-proofreader` defaults to 100 µm. Set `MergeInferenceConfig.subgraph_radius`
+to the radius used for training. For split inference, set
+`SplitInferenceConfig.subgraph_radius` to the split model's radius, measured
+from the proposal midpoint.
+
+To restage only IT2:
 
 ```bash
 uv run stage-merge --manifest manifest.json --packs packs --brains 794495_unet_it2_sparse
@@ -109,7 +120,7 @@ uv run stage-merge --manifest manifest.json --packs packs --brains 794495_unet_i
 `--runs` discovers completed runs one directory below the training output root.
 Use `--checkpoints` instead to select individual supervised checkpoints, not the
 pretraining-only encoder weights. NEURD can run alone or alongside learned models;
-its optional depth defaults to 256 µm.
+its optional subgraph radius defaults to 256 µm.
 
 ```bash
 uv run evaluate-merge --packs packs --checkpoints runs/resnet3d_flat5_d256_s0/best.pth --output single
@@ -117,15 +128,16 @@ uv run evaluate-merge --packs packs --neurd 256 --output rules
 ```
 
 `it2.csv` contains per-run results and `summary.csv` groups them by model, arm,
-depth and threshold tag. Use `val95` (or the configured recall floor) for learned
-models and `rule` for NEURD's fixed decision. `reach95` and `reach96` use held-out
+subgraph radius and threshold tag. The CSV column and checkpoint metadata key
+remain `depth` for compatibility. Use `val95` (or the configured recall floor) for
+learned models and `rule` for NEURD's fixed decision. `reach95` and `reach96` use held-out
 annotations to compare detectors at matched reachable recall, not to choose a
 production cutoff. Recall counts all annotated merges; `reach_rec` counts only
 merges within range of a candidate.
 
 IT2 considers branch points within 10 µm of the reference tracing, matches them to
 annotated merges within 25 µm and suppresses nearby detections within 8 µm. These
-are independent of the graph depth. Reuse the same packs and annotation snapshot
+are independent of the subgraph radius. Reuse the same packs and annotation snapshot
 when comparing methods.
 
 A repeated training command reuses completed runs with matching settings. Use a new

@@ -19,7 +19,7 @@ from neuron_proofreader.merge_proofreading.merge_packs import (
 from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
 
 from .benchmark_it2 import benchmark_sites
-from .experiment import BENCHMARK, TEST, TRAIN, VAL
+from .experiment import BENCHMARK, DEFAULT_SUBGRAPH_RADIUS, TEST, TRAIN, VAL
 
 SPLIT_BY_BRAIN = dict.fromkeys(TRAIN, "train") | {VAL: "val", TEST: "test"}
 PACK_NAMES = (*SPLIT_BY_BRAIN, BENCHMARK)
@@ -84,8 +84,8 @@ class Sites:
         metadata = {"split": SPLIT_BY_BRAIN[brain]}
         return cls(dataset.graph, nodes, data, metadata)
 
-    def save(self, root: Path, name: str, img: str, depths: list[int]) -> None:
-        """Read each patch once and reuse its center at every graph radius."""
+    def save(self, root: Path, name: str, img: str, subgraph_radii: list[int]) -> None:
+        """Read each patch once and reuse its center at every subgraph radius."""
         if not self.nodes:
             raise ValueError(f"{name}: no sites to stage")
 
@@ -99,8 +99,9 @@ class Sites:
         )
 
         # Finish one tree pack before allocating the next.
-        for depth in depths:
-            self._save_trees(tree_pack_path(root, name, depth), depth, voxels)
+        for subgraph_radius in subgraph_radii:
+            path = tree_pack_path(root, name, subgraph_radius)
+            self._save_trees(path, subgraph_radius, voxels)
 
     def read_patches(self, reader, shape):
         """Stream raw windows in site order with at most 16 reads outstanding."""
@@ -110,10 +111,10 @@ class Sites:
                 stop = start + 16
                 yield from pool.map(read, self.nodes[start:stop])
 
-    def _save_trees(self, path: Path, depth: int, voxels: list[list[int]]) -> None:
+    def _save_trees(self, path: Path, subgraph_radius: int, voxels: list[list[int]]) -> None:
         """Extract rooted trees in the same order as the image patches."""
         trees = [
-            subgraph_to_tree_sample(self.graph.rooted_subgraph(node, depth), 0)
+            subgraph_to_tree_sample(self.graph.rooted_subgraph(node, subgraph_radius), 0)
             for node in self.nodes
         ]
         save_tree_pack(path, trees, voxels)
@@ -126,26 +127,35 @@ def _argument_parser() -> argparse.ArgumentParser:
         "--manifest", required=True, type=Path, help="JSON map of brain to directory and image"
     )
     parser.add_argument("--packs", required=True, type=Path)
-    parser.add_argument("--depths", nargs="+", type=int, default=[256])
+    parser.add_argument(
+        "--subgraph-radii",
+        "--depths",
+        nargs="+",
+        type=int,
+        default=[DEFAULT_SUBGRAPH_RADIUS],
+        help="Subgraph path lengths to stage in µm (default: %(default)s)",
+    )
     parser.add_argument("--brains", nargs="+", choices=PACK_NAMES)
     return parser
 
 
-def stage_brain(name: str, directory: Path, img_path: str, packs: Path, depths: list[int]) -> None:
+def stage_brain(
+    name: str, directory: Path, img_path: str, packs: Path, subgraph_radii: list[int]
+) -> None:
     """Stage one brain so its graph can be released before the next load."""
-    print(f"Staging {name} at {depths} µm", flush=True)
+    print(f"Staging {name} at {subgraph_radii} µm", flush=True)
     if name == BENCHMARK:
         sites = Sites(*benchmark_sites(directory))
     else:
         sites = Sites.curated(name, directory)
-    sites.save(packs, name, img_path, depths)
+    sites.save(packs, name, img_path, subgraph_radii)
 
 
 def main(argv=None):
     parser = _argument_parser()
     args = parser.parse_args(argv)
-    if min(args.depths) <= 0:
-        parser.error("graph radii must be positive")
+    if min(args.subgraph_radii) <= 0:
+        parser.error("subgraph radii must be positive")
 
     manifest = json.loads(args.manifest.read_text())
     for name in args.brains or manifest:
@@ -153,7 +163,7 @@ def main(argv=None):
             parser.error(f"Unknown pack {name}")
         spec = manifest[name]
         directory = args.manifest.parent / spec["directory"]
-        stage_brain(name, directory, spec["image"], args.packs, args.depths)
+        stage_brain(name, directory, spec["image"], args.packs, args.subgraph_radii)
 
 
 if __name__ == "__main__":
