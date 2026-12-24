@@ -2,8 +2,8 @@ import numpy as np
 import torch
 
 from arborist.data.datasets import build_tree_sample
-from arborist_experiments.baselines.morphvae import MorphVAE, sample_vmf, walks
-from arborist_experiments.baselines.morphvae.pretrain import pretrain
+from arborist_experiments.baselines.morphology.morphvae import MorphVAE, sample_vmf, walks
+from arborist_experiments.baselines.morphology.morphvae.pretrain import pretrain
 from arborist_experiments.tasks.merge_detection.detectors import LearnedMergeDetector
 from arborist_experiments.tasks.merge_detection.factory import GraphEncoderFactory
 from arborist_experiments.tasks.merge_detection.registry import build_detector

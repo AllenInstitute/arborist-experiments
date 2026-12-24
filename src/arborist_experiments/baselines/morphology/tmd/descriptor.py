@@ -15,7 +15,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from arborist_experiments.baselines.tmd.persistence import (
+from .persistence import (
     persistence_barcode,
     persistence_image,
 )

@@ -2,7 +2,7 @@ import numpy as np
 import torch
 
 from arborist.data.datasets import build_tree_sample
-from arborist_experiments.baselines.graphdino import (
+from arborist_experiments.baselines.morphology.graphdino import (
     GraphAugmentations,
     GraphDINO,
     GraphDINOPretrainer,
@@ -12,8 +12,8 @@ from arborist_experiments.baselines.graphdino import (
     subsample,
     tree_graph,
 )
-from arborist_experiments.baselines.graphdino.graph import terminal_branch_nodes
-from arborist_experiments.baselines.graphdino.pretrain import (
+from arborist_experiments.baselines.morphology.graphdino.graph import terminal_branch_nodes
+from arborist_experiments.baselines.morphology.graphdino.pretrain import (
     learning_rate,
     pretrain,
 )

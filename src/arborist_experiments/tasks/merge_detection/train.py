@@ -12,9 +12,9 @@ from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
 import torch
 
-from arborist_experiments.baselines.graphdino import tree_graph
-from arborist_experiments.baselines.graphdino.pretrain import pretrain as pretrain_graphdino
-from arborist_experiments.baselines.morphvae.pretrain import pretrain as pretrain_morphvae
+from arborist_experiments.baselines.morphology.graphdino import tree_graph
+from arborist_experiments.baselines.morphology.graphdino.pretrain import pretrain as pretrain_graphdino
+from arborist_experiments.baselines.morphology.morphvae.pretrain import pretrain as pretrain_morphvae
 
 from .detectors import LearnedMergeDetector
 from .experiment import (

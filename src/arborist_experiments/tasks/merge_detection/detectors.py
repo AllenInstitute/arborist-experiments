@@ -146,7 +146,7 @@ class HeuristicMergeDetector(MergeDetector):
     ----------
     rules : callable
         ``rules(tree_sample, **rule_kwargs) -> dict[str, float]``, e.g.
-        ``baselines.neurd.rule_margins``. Must be importable by name so the
+        ``baselines.morphology.neurd.rule_margins``. Must be importable by name so the
         detector can be rebuilt from its config.
     weights : dict[str, float], optional
         Per-rule multipliers that put margins in different units on a

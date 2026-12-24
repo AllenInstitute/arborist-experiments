@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from arborist_experiments.baselines import neurd
+from arborist_experiments.baselines.morphology import neurd
 
 from .benchmark_it2 import DIST_TO_TRACE_UM, align_neurons, benchmark_sites, evaluate_it2
 from .detectors import HeuristicMergeDetector

@@ -1,4 +1,4 @@
-from arborist_experiments.baselines.neurd.heuristics import (
+from .heuristics import (
     WEIGHTS,
     pairwise_angles,
     root_directions,

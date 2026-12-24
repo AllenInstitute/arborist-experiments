@@ -33,9 +33,11 @@ def resolve(qualname):
     object
     """
     module, _, name = qualname.rpartition(".")
-    # Older checkpoints store the detector's original import path.
+    # Older checkpoints store the original detector and NEURD rule paths.
     if module == "arborist_experiments.tasks.merge_proofreading.detectors":
         module = f"{__package__}.detectors"
+    elif module == "arborist_experiments.baselines.neurd.heuristics":
+        module = "arborist_experiments.baselines.morphology.neurd.heuristics"
     return getattr(importlib.import_module(module), name)
 
 
