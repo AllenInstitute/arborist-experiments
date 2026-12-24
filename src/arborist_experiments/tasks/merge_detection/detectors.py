@@ -65,7 +65,7 @@ class MergeDetector(nn.Module):
         """
         torch.save({"config": self.config, "state_dict": self.state_dict()}, path)
 
-    def save_config(self, path):
+    def save_cfg(self, path):
         """
         Saves the config to a JSON file.
 

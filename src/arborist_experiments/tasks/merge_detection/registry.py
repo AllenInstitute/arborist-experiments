@@ -55,37 +55,37 @@ def build_graph_encoder(spec):
     return None if spec is None else GraphEncoderFactory.build(spec["type"], **spec["kwargs"])
 
 
-def build_learned_detector(config: dict) -> LearnedMergeDetector:
+def build_learned_detector(cfg: dict) -> LearnedMergeDetector:
     """Rebuild learned encoders without importing classes named in a checkpoint."""
-    vision = config["vision_encoder"]
+    vision = cfg["vision_encoder"]
     return LearnedMergeDetector(
-        graph_encoder=build_graph_encoder(config["graph_encoder"]),
+        graph_encoder=build_graph_encoder(cfg["graph_encoder"]),
         vision_encoder=None if vision is None else VisionEncoder(**vision),
-        dropout=config["dropout"],
+        dropout=cfg["dropout"],
     )
 
 
-def build_detector(config):
+def build_detector(cfg):
     """
     Instantiates an untrained detector from a config saved by ``save``.
 
     Parameters
     ----------
-    config : dict
+    cfg : dict
         A detector's ``config``.
 
     Returns
     -------
     MergeDetector
     """
-    detector_cls = resolve(config["detector_type"])
+    detector_cls = resolve(cfg["detector_type"])
     if detector_cls is LearnedMergeDetector:
-        return build_learned_detector(config)
+        return build_learned_detector(cfg)
     if detector_cls is HeuristicMergeDetector:
         return HeuristicMergeDetector(
-            resolve(config["rules"]), weights=config["weights"], **config["rule_kwargs"]
+            resolve(cfg["rules"]), weights=cfg["weights"], **cfg["rule_kwargs"]
         )
-    raise ValueError(f"Unknown detector type: {config['detector_type']!r}")
+    raise ValueError(f"Unknown detector type: {cfg['detector_type']!r}")
 
 
 def load_detector(path, map_location=None):

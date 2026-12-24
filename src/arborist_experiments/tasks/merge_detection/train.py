@@ -1,7 +1,6 @@
 """Train a merge detector on staged data, defaulting to multimodal Arborist."""
 
 import argparse
-from dataclasses import asdict
 import json
 from pathlib import Path
 import random
@@ -18,7 +17,16 @@ from arborist_experiments.baselines.graphdino.pretrain import pretrain as pretra
 from arborist_experiments.baselines.morphvae.pretrain import pretrain as pretrain_morphvae
 
 from .detectors import LearnedMergeDetector
-from .experiment import ARBORIST_ARMS, GRAPH_BASELINES, MODALITIES, TRAIN, VAL, Pretrained, Run
+from .experiment import (
+    ARBORIST_ARMS,
+    DEFAULT_SUBGRAPH_RADIUS,
+    GRAPH_BASELINES,
+    MODALITIES,
+    TRAIN,
+    VAL,
+    Pretrained,
+    Run,
+)
 from .factory import GraphEncoderFactory
 
 
@@ -30,9 +38,9 @@ def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
     if run.model == "arborist":
         return ArboristClassifier(run.arborist_kwargs)
 
-    # The descriptor grid spans the graph radius; the other encoders learn their features.
+    # The descriptor grid spans the subgraph radius; the other encoders learn their features.
     if run.model == "tmd":
-        encoder = GraphEncoderFactory.build("tmd", max_dist=run.depth)
+        encoder = GraphEncoderFactory.build("tmd", max_dist=run.subgraph_radius)
     else:
         encoder = GraphEncoderFactory.build(run.model)
     if run.model == "graphdino":
@@ -40,11 +48,11 @@ def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
     return LearnedMergeDetector(graph_encoder=encoder)
 
 
-def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
+def _run_cfg(run: Run, args, pretrained: Pretrained | None) -> dict:
     """Record only settings relevant to this stage for safe reuse."""
     parents = (pretrained.vision_model_path, pretrained.graph_model_path) if pretrained else ()
     epochs = args.epochs or run.max_epochs
-    config = {
+    cfg = {
         "model": run.model,
         "seed": run.seed,
         "epochs": epochs,
@@ -56,17 +64,17 @@ def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
         "pretrained": [str(p.resolve()) for p in parents],
     }
     if run.model != "resnet3d":
-        config.update(arm=run.arm, depth=run.depth)
-    return config
+        cfg.update(arm=run.arm, depth=run.subgraph_radius)
+    return cfg
 
 
-def _prepare_run(directory: Path, config: dict) -> bool:
+def _prepare_run(directory: Path, cfg: dict) -> bool:
     """Check for a completed run before writing settings for a new one."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "best.pth"
     settings = directory / "run_config.json"
     if (path.exists() and not settings.exists()) or (
-        settings.exists() and json.loads(settings.read_text()) != config
+        settings.exists() and json.loads(settings.read_text()) != cfg
     ):
         raise ValueError(f"{directory}: settings missing or changed; choose a new output directory")
     if (directory / "done.json").exists():
@@ -74,7 +82,7 @@ def _prepare_run(directory: Path, config: dict) -> bool:
             raise FileNotFoundError(path)
         print(f"Using completed {path}")
         return True
-    settings.write_text(json.dumps(config, indent=2))
+    settings.write_text(json.dumps(cfg, indent=2))
     return False
 
 
@@ -98,8 +106,8 @@ def _pretrain_encoder(encoder, train_loader, directory: Path, args, seed: int) -
 def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     """Reuse a matching completed run or fit a single model."""
     directory = args.output / run.name
-    config = _run_config(run, args, pretrained)
-    if _prepare_run(directory, config):
+    cfg = _run_cfg(run, args, pretrained)
+    if _prepare_run(directory, cfg):
         return directory / "best.pth"
 
     # Only the training loader supplies trees to the self-supervised stage.
@@ -114,13 +122,13 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     trainer = StagedTrainer(
         model,
         directory,
-        epochs=config["epochs"],
+        epochs=cfg["epochs"],
         patience=run.patience,
         device="cuda" if torch.cuda.is_available() else "cpu",
         freeze_epochs=8 if pretrained else 0,
         enforced_recall=args.enforced_recall,
     )
-    summary = trainer.run(train_loader, val_loader, run_metadata=asdict(run))
+    summary = trainer.run(train_loader, val_loader, run_metadata=run.to_metadata())
     (directory / "done.json").write_text(json.dumps(summary, indent=2))
     return directory / "best.pth"
 
@@ -139,13 +147,13 @@ def train_multimodal(run: Run, args) -> Path:
     """Train only the selected pair of encoders, then their residual fusion."""
     # Validate the requested radius before starting an expensive vision run.
     for brain in (*TRAIN, VAL):
-        path = tree_pack_path(args.packs, brain, run.depth)
+        path = tree_pack_path(args.packs, brain, run.subgraph_radius)
         if not path.is_file():
             raise FileNotFoundError(path)
 
     # Reuse the same vision run across all graph arms and radii.
     vision_run = Run("resnet3d", run.seed)
-    graph_run = Run("arborist", run.seed, run.arm, run.depth)
+    graph_run = Run("arborist", run.seed, run.arm, run.subgraph_radius)
     pretrained = Pretrained(
         vision_model_path=_backbone(vision_run, args.vision_root, args),
         graph_model_path=_backbone(graph_run, args.arborist_root, args),
@@ -176,11 +184,17 @@ def parse_args(argv=None):
     parser.add_argument(
         "--arm", choices=tuple(ARBORIST_ARMS), help="Arborist variant (default: flat5)"
     )
-    parser.add_argument("--depth", default=256, type=int, help="Graph radius in microns")
+    parser.add_argument(
+        "--subgraph-radius",
+        "--depth",
+        type=int,
+        default=DEFAULT_SUBGRAPH_RADIUS,
+        help="Subgraph path length in µm (default: %(default)s)",
+    )
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
     parser.add_argument("--vision-root", type=Path, help="Existing resnet3d_s*/best.pth runs")
     parser.add_argument(
-        "--arborist-root", type=Path, help="Existing <arm>_d<depth>_s*/best.pth runs"
+        "--arborist-root", type=Path, help="Existing <arm>_d<radius>_s*/best.pth runs"
     )
     pretraining = parser.add_mutually_exclusive_group()
     pretraining.add_argument("--pretrain-steps", type=int, help="GraphDINO self-distillation steps")
@@ -194,8 +208,12 @@ def parse_args(argv=None):
     )
     parser.add_argument("--epochs", type=int, help="Override epoch limit for all supervised stages")
     args = parser.parse_args(argv)
-    if args.depth <= 0 or args.batch_size < 1 or (args.epochs is not None and args.epochs < 1):
-        parser.error("depth, batch size and epochs must be positive")
+    if (
+        args.subgraph_radius <= 0
+        or args.batch_size < 1
+        or (args.epochs is not None and args.epochs < 1)
+    ):
+        parser.error("subgraph radius, batch size and epochs must be positive")
     args.arm = _select_arm(args, parser)
     if not 0 < args.enforced_recall <= 1:
         parser.error("--enforced-recall must be in (0, 1]")
@@ -210,7 +228,7 @@ def main(argv=None):
         torch.set_float32_matmul_precision("high")
         torch.set_num_threads(1)
     for seed in args.seeds:
-        run = Run(args.model, seed, args.arm, args.depth)
+        run = Run(args.model, seed, args.arm, args.subgraph_radius)
         if args.model == "multimodal":
             train_multimodal(run, args)
         else:
