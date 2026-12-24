@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from arborist.data.datasets import build_tree_sample
@@ -8,7 +9,6 @@ from arborist_experiments.baselines.morphology.graphdino import (
     GraphDINOPretrainer,
     collate_graphs,
 )
-from arborist_experiments.utils import tree_util
 from arborist_experiments.baselines.morphology.graphdino.graph import terminal_branch_nodes
 from arborist_experiments.baselines.morphology.graphdino.pretrain import (
     learning_rate,
@@ -17,6 +17,7 @@ from arborist_experiments.baselines.morphology.graphdino.pretrain import (
 from arborist_experiments.tasks.merge_detection.detectors import LearnedMergeDetector
 from arborist_experiments.tasks.merge_detection.factory import GraphEncoderFactory
 from arborist_experiments.tasks.merge_detection.registry import build_detector
+from arborist_experiments.utils import tree_util
 
 
 def make_tree_sample(n_pts=30, seed=0):
@@ -30,47 +31,69 @@ def make_tree_sample(n_pts=30, seed=0):
     return build_tree_sample(curves, [(0, 1), (1, 2), (1, 3), (3, 4), (3, 5)])
 
 
-def is_tree(parents):
+def is_tree(tree):
     return (
-        parents[0] == -1
-        and (parents[1:] < np.arange(1, len(parents))).all()
-        and (parents[1:] >= 0).all()
+        tree.parents[0] == -1
+        and (tree.parents[1:] < np.arange(1, len(tree))).all()
+        and (tree.parents[1:] >= 0).all()
     )
 
 
-def n_branch_points(parents):
-    return (np.bincount(parents[1:]) >= 2).sum()
+def n_branch_points(tree):
+    return (tree.n_children() >= 2).sum()
+
+
+def test_parent_tree_operations_and_validation():
+    tree = tree_util.ParentTree([-1, 0, 1, 1, 3])
+    assert len(tree) == 5
+    assert tree.children() == [[1], [2, 3], [], [4], []]
+    assert tree.leaves().tolist() == [2, 4]
+    src, dst = tree.undirected_edges()
+    assert list(zip(src.tolist(), dst.tolist())) == [
+        (1, 0),
+        (2, 1),
+        (3, 1),
+        (4, 3),
+        (0, 1),
+        (1, 2),
+        (1, 3),
+        (3, 4),
+    ]
+    assert tree_util.ParentTree([-1]).leaves().tolist() == []
+    assert tree.subset(np.array([True, True, True, False, False])).parents.tolist() == [-1, 0, 1]
+    for bad in ([], [0, -1]):
+        with pytest.raises(ValueError, match="parents"):
+            tree_util.ParentTree(bad)
 
 
 def test_tree_graph_matches_endpoints():
     sample = make_tree_sample()
-    xyz, parents = tree_util.tree_graph(sample)
+    xyz, tree = tree_util.tree_graph(sample)
     assert len(xyz) == 1 + 5 * 29
-    assert is_tree(parents)
-    leaves = np.setdiff1d(np.arange(len(parents)), parents)
+    assert is_tree(tree)
     expected = sample.positions.distal_xyz[[2, 4, 5]]
-    assert np.allclose(np.sort(xyz[leaves], axis=0), np.sort(expected, axis=0), atol=1e-4)
+    assert np.allclose(np.sort(xyz[tree.leaves()], axis=0), np.sort(expected, axis=0), atol=1e-4)
 
 
 def test_subsample_keeps_branch_points():
-    xyz, parents = tree_util.tree_graph(make_tree_sample())
-    sub_xyz, sub_parents = tree_util.subsample(xyz, parents, 40, np.random.default_rng(0))
-    assert len(sub_xyz) == len(sub_parents) == 40
-    assert is_tree(sub_parents)
-    assert n_branch_points(sub_parents) == 2
+    xyz, tree = tree_util.tree_graph(make_tree_sample())
+    sub_xyz, sub_tree = tree_util.subsample(xyz, tree, 40, np.random.default_rng(0))
+    assert len(sub_xyz) == len(sub_tree) == 40
+    assert is_tree(sub_tree)
+    assert n_branch_points(sub_tree) == 2
     assert np.allclose(sub_xyz[0], 0)
     assert (sub_xyz[:, None] == xyz[None]).all(axis=2).any(axis=1).all()
-    assert tree_util.subsample(xyz, parents, len(parents) + 1, None)[1] is parents
+    assert tree_util.subsample(xyz, tree, len(tree) + 1, None)[1] is tree
 
 
 def test_terminal_branch_nodes():
-    parents = np.array([-1, 0, 1, 1, 3, 3, 5])
-    assert sorted(terminal_branch_nodes(parents)) == [2, 4, 5, 6]
+    tree = tree_util.ParentTree([-1, 0, 1, 1, 3, 3, 5])
+    assert sorted(terminal_branch_nodes(tree)) == [2, 4, 5, 6]
 
 
 def test_laplacian_pe():
-    parents = np.array([-1, 0, 1, 1, 3])
-    adj = torch.from_numpy(tree_util.adjacency(parents))[None]
+    tree = tree_util.ParentTree([-1, 0, 1, 1, 3])
+    adj = torch.from_numpy(tree.adjacency())[None]
     assert torch.equal(adj[0].diagonal(), torch.ones(5))
     pe = tree_util.laplacian_pe(adj, 8)[0]
     assert pe.shape == (5, 8)
@@ -79,29 +102,29 @@ def test_laplacian_pe():
 
 
 def test_augmentations():
-    xyz, parents = tree_util.tree_graph(make_tree_sample())
+    xyz, tree = tree_util.tree_graph(make_tree_sample())
     augment = GraphAugmentations(n_nodes=50, n_deleted_branches=2, seed=0)
-    aug_xyz, aug_parents = augment(xyz, parents)
-    assert len(aug_xyz) == len(aug_parents) == 50
-    assert is_tree(aug_parents)
+    aug_xyz, aug_tree = augment(xyz, tree)
+    assert len(aug_xyz) == len(aug_tree) == 50
+    assert is_tree(aug_tree)
 
-    cut_parents = augment.delete_branches(xyz, parents)[1]
-    assert 50 <= len(cut_parents) < len(parents)
-    assert n_branch_points(cut_parents) == 2
-    uncut_parents = GraphAugmentations(n_nodes=len(parents)).delete_branches(xyz, parents)[1]
-    assert np.array_equal(uncut_parents, parents)
+    cut_tree = augment.delete_branches(xyz, tree)[1]
+    assert 50 <= len(cut_tree) < len(tree)
+    assert n_branch_points(cut_tree) == 2
+    uncut_tree = GraphAugmentations(n_nodes=len(tree)).delete_branches(xyz, tree)[1]
+    assert np.array_equal(uncut_tree.parents, tree.parents)
 
     rigid = {
         "jitter_sigma": 0,
         "translation_sigma": 0,
         "n_deleted_branches": 0,
-        "n_nodes": len(parents),
+        "n_nodes": len(tree),
     }
-    rot_xyz = GraphAugmentations(**rigid)(xyz, parents)[0]
+    rot_xyz = GraphAugmentations(**rigid)(xyz, tree)[0]
     assert not np.allclose(rot_xyz, xyz, atol=1e-2)
     dists = np.linalg.norm(xyz[:, None] - xyz[None], axis=2)
     assert np.allclose(np.linalg.norm(rot_xyz[:, None] - rot_xyz[None], axis=2), dists, atol=1e-3)
-    assert np.allclose(GraphAugmentations(rotate=False, **rigid)(xyz, parents)[0], xyz)
+    assert np.allclose(GraphAugmentations(rotate=False, **rigid)(xyz, tree)[0], xyz)
 
 
 def test_encoder_in_detector():
