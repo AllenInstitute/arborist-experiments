@@ -46,14 +46,14 @@ def walks(tree_sample, walk_length):
         One array of shape (N_i, 3) per tip with N_i <= walk_length, in
         microns with the root at the origin.
     """
-    parents = np.asarray(tree_sample.parents)
+    tree = tree_util.ParentTree(tree_sample.parents)
     paths = []
-    for token in np.setdiff1d(np.arange(1, len(parents)), parents):
+    for token in tree.leaves():
         pts = []
         while token > 0:
             start = tree_sample.positions.prox_xyz[token]
             pts.append(tree_util.curve_xyz(tree_sample.curves[token - 1], start)[1:])
-            token = parents[token]
+            token = tree.parents[token]
         paths.append(np.concatenate([np.zeros((1, 3)), *pts[::-1]])[:walk_length])
     return paths or [np.zeros((1, 3))]
 

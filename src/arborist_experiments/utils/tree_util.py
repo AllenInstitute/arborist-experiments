@@ -1,13 +1,101 @@
-"""Node-level rooted tree representations shared across morphology and graph baselines.
+"""Rooted-tree topology and unrolling helpers shared across baselines.
 
-A graph is a pair ``(xyz, parents)`` with the root at index 0 and every node
-listed after its parent (``parents[0] == -1``).
+``ParentTree`` wraps a 1D ``parents`` array (``parents[0] == -1`` for the root,
+every node listed after its parent), independent of whether nodes represent 3D
+points or ``TreeSample`` curves.
 """
+
+from dataclasses import dataclass
 
 from arborist.utils import geometry
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+
+def _remove_node(node: int, parents: np.ndarray, children: list[set[int]]) -> None:
+    """Bypass ``node`` by reattaching any child to its parent."""
+    parent = parents[node]
+    children[parent].discard(node)
+    for child in children[node]:
+        parents[child] = parent
+        children[parent].add(child)
+
+
+@dataclass(frozen=True)
+class ParentTree:
+    """Rooted tree stored as a parent-pointer array in parent-first order."""
+
+    parents: np.ndarray
+
+    def __post_init__(self) -> None:
+        parents = np.asarray(self.parents, dtype=np.int64)
+        if not len(parents) or parents[0] != -1:
+            raise ValueError("ParentTree must be non-empty with parents[0] == -1")
+        object.__setattr__(self, "parents", parents)
+
+    def __len__(self) -> int:
+        return len(self.parents)
+
+    def n_children(self) -> np.ndarray:
+        """Return the number of children of each node."""
+        return np.bincount(self.parents[1:], minlength=len(self.parents))
+
+    def children(self) -> list[list[int]]:
+        """Return per-node child index lists."""
+        children = [[] for _ in range(len(self))]
+        for i in range(1, len(self)):
+            children[self.parents[i]].append(i)
+        return children
+
+    def leaves(self) -> np.ndarray:
+        """Return sorted indices of non-root nodes with no children."""
+        return np.flatnonzero(self.n_children()[1:] == 0) + 1
+
+    def undirected_edges(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return ``(src, dst)`` containing both directions of every edge."""
+        children = np.arange(1, len(self))
+        return np.concatenate((children, self.parents[1:])), np.concatenate(
+            (self.parents[1:], children)
+        )
+
+    def adjacency(self) -> np.ndarray:
+        """Return a symmetric ``(N, N)`` float32 adjacency matrix with self-loops when N > 1."""
+        n = len(self)
+        adj = np.zeros((n, n), dtype=np.float32)
+        src, dst = self.undirected_edges()
+        adj[src, dst] = 1
+        if n > 1:
+            adj[np.arange(n), np.arange(n)] = 1
+        return adj
+
+    def subset(self, keep: np.ndarray) -> "ParentTree":
+        """Restrict the tree to boolean mask ``keep`` (must include root and kept parents)."""
+        new_idxs = np.cumsum(keep) - 1
+        new_parents = new_idxs[self.parents[keep][1:]]
+        return ParentTree(np.concatenate(([-1], new_parents)).astype(np.int64))
+
+    def subsample(self, n_nodes: int, rng) -> tuple["ParentTree", np.ndarray]:
+        """Drop random non-branch nodes down to ``n_nodes``, returning ``(tree, keep)``."""
+        keep = np.ones(len(self), dtype=bool)
+        n_remove = len(self) - n_nodes
+        if n_remove <= 0:
+            return self, keep
+
+        parents = self.parents.copy()
+        children = [set(cs) for cs in self.children()]
+
+        # Removing a node can make its parent removable, so revisit in a fresh order.
+        while n_remove > 0:
+            for i in rng.permutation(np.flatnonzero(keep)[1:]):
+                if len(children[i]) > 1:
+                    continue
+                _remove_node(i, parents, children)
+                keep[i] = False
+                n_remove -= 1
+                if n_remove == 0:
+                    break
+        return ParentTree(parents).subset(keep), keep
 
 
 def curve_xyz(curve, start=None):
@@ -16,12 +104,8 @@ def curve_xyz(curve, start=None):
     return pts if start is None else start + pts
 
 
-def tree_graph(tree_sample):
-    """Unroll the curves of a TreeSample into ``(xyz, parents)`` in microns.
-
-    Returns ``xyz`` of shape ``(N, 3)`` float32 (root at the origin) and
-    ``parents`` of shape ``(N,)`` int64 (``-1`` for the root).
-    """
+def tree_graph(tree_sample) -> tuple[np.ndarray, ParentTree]:
+    """Unroll the curves of a TreeSample into ``(xyz, ParentTree)`` in microns."""
     xyz = [np.zeros((1, 3))]
     parents = [-1]
     distal = [0]
@@ -35,76 +119,19 @@ def tree_graph(tree_sample):
             n += len(pts)
             anchor = n - 1
         distal.append(anchor)
-    return np.concatenate(xyz).astype(np.float32), np.asarray(parents, dtype=np.int64)
+    return np.concatenate(xyz).astype(np.float32), ParentTree(parents)
 
 
-def n_children(parents):
-    """Return the number of children of each node."""
-    return np.bincount(parents[1:], minlength=len(parents))
+def subsample(
+    xyz: np.ndarray, tree: ParentTree, n_nodes: int, rng
+) -> tuple[np.ndarray, ParentTree]:
+    """Subsample ``tree`` to ``n_nodes`` and slice ``xyz`` to match."""
+    sub_tree, keep = tree.subsample(n_nodes, rng)
+    return xyz[keep], sub_tree
 
 
-def children_from_parents(parents):
-    """Build per-node child index lists from a parent array."""
-    children = [[] for _ in range(len(parents))]
-    for i in range(1, len(parents)):
-        children[parents[i]].append(i)
-    return children
-
-
-def undirected_edges(parents):
-    """Return ``(src, dst)`` containing both directions of every tree edge."""
-    children = np.arange(1, len(parents))
-    return np.concatenate((children, parents[1:])), np.concatenate((parents[1:], children))
-
-
-def take_nodes(xyz, parents, keep):
-    """Restrict a graph to the boolean mask ``keep``.
-
-    ``keep`` must include the root and the parent of every kept node.
-    """
-    new_idxs = np.cumsum(keep) - 1
-    new_parents = new_idxs[parents[keep][1:]]
-    return xyz[keep], np.concatenate(([-1], new_parents)).astype(np.int64)
-
-
-def _remove_node(node, parents, children):
-    """Bypass ``node`` by reattaching any child to its parent."""
-    parent = parents[node]
-    children[parent].discard(node)
-    for child in children[node]:
-        parents[child] = parent
-        children[parent].add(child)
-
-
-def subsample(xyz, parents, n_nodes, rng):
-    """Reduce a graph to ``n_nodes`` by dropping random non-branch nodes.
-
-    Leaves may be dropped, and removing a degree-2 node connects its parent
-    and child. The root is always kept; smaller graphs are returned unchanged.
-    """
-    n_remove = len(parents) - n_nodes
-    if n_remove <= 0:
-        return xyz, parents
-
-    parents = parents.copy()
-    children = [set(cs) for cs in children_from_parents(parents)]
-    keep = np.ones(len(parents), dtype=bool)
-
-    # Removing a node can make its parent removable, so revisit in a fresh order.
-    while n_remove > 0:
-        for i in rng.permutation(np.flatnonzero(keep)[1:]):
-            if len(children[i]) > 1:
-                continue
-            _remove_node(i, parents, children)
-            keep[i] = False
-            n_remove -= 1
-            if n_remove == 0:
-                break
-    return take_nodes(xyz, parents, keep)
-
-
-def sample_trees(tree_samples, max_nodes, rng=None):
-    """Unroll and subsample TreeSamples into ``(xyz, parents)`` pairs.
+def sample_trees(tree_samples, max_nodes: int, rng=None) -> list[tuple[np.ndarray, ParentTree]]:
+    """Unroll and subsample TreeSamples into ``(xyz, ParentTree)`` pairs.
 
     When ``rng`` is None, each tree uses a fixed seed so evaluation does not
     depend on batch order.
@@ -114,17 +141,6 @@ def sample_trees(tree_samples, max_nodes, rng=None):
         sample_rng = rng if rng is not None else np.random.default_rng(0)
         graphs.append(subsample(*tree_graph(tree_sample), max_nodes, sample_rng))
     return graphs
-
-
-def adjacency(parents):
-    """Return a symmetric ``(N, N)`` float32 adjacency matrix with self-loops."""
-    n = len(parents)
-    adj = np.zeros((n, n), dtype=np.float32)
-    src, dst = undirected_edges(parents)
-    adj[src, dst] = 1
-    if n > 1:
-        adj[np.arange(n), np.arange(n)] = 1
-    return adj
 
 
 def laplacian_pe(adj, pe_dim):

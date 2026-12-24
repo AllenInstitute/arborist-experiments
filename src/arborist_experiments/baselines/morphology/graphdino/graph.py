@@ -6,27 +6,14 @@ import torch
 from arborist_experiments.utils import tree_util
 
 
-def terminal_branch_nodes(parents):
-    """
-    Nodes on terminal branches: leaves and the unbranched paths leading up
-    to them, up to but excluding the nearest branch point or the root.
-
-    Parameters
-    ----------
-    parents : numpy.ndarray
-        Shape (N,).
-
-    Returns
-    -------
-    numpy.ndarray
-        Node indices.
-    """
-    children = tree_util.n_children(parents)
+def terminal_branch_nodes(tree):
+    """Return node indices on unbranched paths to leaves, excluding branch points and root."""
+    children = tree.n_children()
     nodes = []
-    for i in np.flatnonzero(children[1:] == 0) + 1:
+    for i in tree.leaves():
         while i > 0 and children[i] <= 1:
             nodes.append(i)
-            i = parents[i]
+            i = tree.parents[i]
     return np.asarray(nodes, dtype=np.int64)
 
 
@@ -37,8 +24,8 @@ def collate_graphs(graphs, pe_dim):
 
     Parameters
     ----------
-    graphs : List[Tuple[numpy.ndarray, numpy.ndarray]]
-        (xyz, parents) pairs, see ``tree_graph``.
+    graphs : List[Tuple[numpy.ndarray, ParentTree]]
+        (xyz, tree) pairs, see ``tree_util.tree_graph``.
     pe_dim : int
         Dimension of the positional encoding, see ``laplacian_pe``.
 
@@ -54,15 +41,15 @@ def collate_graphs(graphs, pe_dim):
     pad_mask : torch.Tensor
         Shape (B, N + 1) bool, True at padded tokens.
     """
-    sizes = [len(parents) for _, parents in graphs]
+    sizes = [len(tree) for _, tree in graphs]
     B, N = len(graphs), max(sizes)
     xyz = np.zeros((B, N, 3), dtype=np.float32)
     adj = np.zeros((B, N + 1, N + 1), dtype=np.float32)
     pad_mask = np.ones((B, N + 1), dtype=bool)
-    for i, (xyz_i, parents) in enumerate(graphs):
+    for i, (xyz_i, tree) in enumerate(graphs):
         n = sizes[i]
         xyz[i, :n] = xyz_i
-        adj[i, 1 : n + 1, 1 : n + 1] = tree_util.adjacency(parents)
+        adj[i, 1 : n + 1, 1 : n + 1] = tree.adjacency()
         pad_mask[i, : n + 1] = False
     adj[:, 0, 0] = 1
 

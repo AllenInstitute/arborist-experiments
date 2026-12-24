@@ -59,22 +59,22 @@ class GraphAugmentations:
         self.rotate = rotate
         self.rng = np.random.default_rng(seed)
 
-    def __call__(self, xyz, parents):
+    def __call__(self, xyz, tree):
         """
         Parameters
         ----------
         xyz : numpy.ndarray
             Shape (N, 3).
-        parents : numpy.ndarray
-            Shape (N,), see ``graph.tree_graph``.
+        tree : ParentTree
+            See ``tree_util.tree_graph``.
 
         Returns
         -------
         xyz : numpy.ndarray
-        parents : numpy.ndarray
+        tree : ParentTree
         """
-        xyz, parents = self.delete_branches(xyz, parents)
-        xyz, parents = tree_util.subsample(xyz, parents, self.n_nodes, self.rng)
+        xyz, tree = self.delete_branches(xyz, tree)
+        xyz, tree = tree_util.subsample(xyz, tree, self.n_nodes, self.rng)
 
         # Rotate about the centroid without mirroring, then jitter each node.
         if self.rotate:
@@ -83,21 +83,21 @@ class GraphAugmentations:
             xyz = (xyz - center) @ rotation.T + center
         xyz = xyz + np.random.normal(0, self.jitter_sigma, xyz.shape)
         xyz = xyz + self.rng.normal(0, self.translation_sigma, 3)
-        return xyz.astype(np.float32), parents
+        return xyz.astype(np.float32), tree
 
-    def delete_branches(self, xyz, parents):
+    def delete_branches(self, xyz, tree):
         """
         Truncates ``n_deleted_branches`` terminal branches, each from a
         random node along it. A truncation that would leave fewer than
         ``n_nodes`` nodes is skipped.
         """
-        candidates = terminal_branch_nodes(parents)
+        candidates = terminal_branch_nodes(tree)
         if not self.n_deleted_branches or not len(candidates):
-            return xyz, parents
-        child = np.full(len(parents), -1)
-        child[parents[1:]] = np.arange(1, len(parents))
-        keep = np.ones(len(parents), dtype=bool)
-        n_kept = len(parents)
+            return xyz, tree
+        child = np.full(len(tree), -1)
+        child[tree.parents[1:]] = np.arange(1, len(tree))
+        keep = np.ones(len(tree), dtype=bool)
+        n_kept = len(tree)
         for _ in range(self.n_deleted_branches):
             candidates = candidates[keep[candidates]]
             if not len(candidates):
@@ -108,4 +108,4 @@ class GraphAugmentations:
             if n_kept - len(branch) >= self.n_nodes:
                 keep[branch] = False
                 n_kept -= len(branch)
-        return tree_util.take_nodes(xyz, parents, keep)
+        return xyz[keep], tree.subset(keep)

@@ -164,8 +164,8 @@ class GraphDINO(BaseModel):
         """
         Parameters
         ----------
-        graphs : List[Tuple[numpy.ndarray, numpy.ndarray]]
-            (xyz, parents) pairs, see ``graph.tree_graph``.
+        graphs : List[Tuple[numpy.ndarray, ParentTree]]
+            (xyz, tree) pairs, see ``tree_util.tree_graph``.
 
         Returns
         -------

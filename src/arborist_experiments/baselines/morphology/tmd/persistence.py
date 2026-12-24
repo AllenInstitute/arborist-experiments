@@ -68,7 +68,7 @@ def persistence_barcode(tree_sample, distance="radial"):
 
     # Filtration value and children of each token
     f = tree_distances(tree_sample, distance)
-    children = tree_util.children_from_parents(tree_sample.parents)
+    children = tree_util.ParentTree(tree_sample.parents).children()
 
     # Depth of each token's distal node
     depth = tree_sample.positions.distal_hops

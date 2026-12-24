@@ -35,8 +35,8 @@ class ViewDataset(Dataset):
 
     Parameters
     ----------
-    graphs : List[Tuple[numpy.ndarray, numpy.ndarray]]
-        (xyz, parents) pairs, see ``graph.tree_graph``.
+    graphs : List[Tuple[numpy.ndarray, ParentTree]]
+        (xyz, tree) pairs, see ``tree_util.tree_graph``.
     augment : GraphAugmentations
         Makes the views.
     min_nodes : int, optional
@@ -54,9 +54,9 @@ class ViewDataset(Dataset):
         rng = np.random.default_rng(seed)
         min_nodes = augment.n_nodes if min_nodes is None else min_nodes
         self.graphs = [
-            tree_util.subsample(xyz, parents, max_nodes, rng)
-            for xyz, parents in graphs
-            if len(parents) >= min_nodes
+            tree_util.subsample(xyz, tree, max_nodes, rng)
+            for xyz, tree in graphs
+            if len(tree) >= min_nodes
         ]
         self.augment = augment
 
@@ -64,8 +64,8 @@ class ViewDataset(Dataset):
         return len(self.graphs)
 
     def __getitem__(self, idx):
-        xyz, parents = self.graphs[idx]
-        return self.augment(xyz, parents), self.augment(xyz, parents)
+        xyz, tree = self.graphs[idx]
+        return self.augment(xyz, tree), self.augment(xyz, tree)
 
 
 def collate_views(batch, pe_dim):
@@ -136,8 +136,8 @@ def pretrain(
     ----------
     encoder : GraphDINO
         Encoder to pretrain, in place.
-    graphs : List[Tuple[numpy.ndarray, numpy.ndarray]]
-        Training graphs as (xyz, parents) pairs, see ``graph.tree_graph``.
+    graphs : List[Tuple[numpy.ndarray, ParentTree]]
+        Training graphs as (xyz, tree) pairs, see ``tree_util.tree_graph``.
     out_dir : str
         Directory the checkpoints are written to.
     augment : GraphAugmentations, optional
