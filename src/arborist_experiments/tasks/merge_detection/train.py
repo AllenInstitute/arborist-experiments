@@ -1,4 +1,4 @@
-"""Train one multimodal Arborist by default, or selected unimodal controls."""
+"""Train a merge detector on staged data, defaulting to multimodal Arborist."""
 
 import argparse
 from dataclasses import asdict
@@ -13,15 +13,27 @@ from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
 import torch
 
-from .experiment import ARBORIST_ARMS, MODALITIES, TRAIN, VAL, Pretrained, Run
+from .detectors import LearnedMergeDetector
+from .experiment import ARBORIST_ARMS, GRAPH_BASELINES, MODALITIES, TRAIN, VAL, Pretrained, Run
+from .factory import GraphEncoderFactory
 
 
 def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
     if pretrained is not None:
         return pretrained.initialize(run)
+    if run.model == "resnet3d":
+        return ResNet3D18(input_shape=(2, *shape))
     if run.model == "arborist":
         return ArboristClassifier(run.arborist_kwargs)
-    return ResNet3D18(input_shape=(2, *shape))
+
+    # The descriptor grid spans the graph radius; the other encoders learn their features.
+    if run.model == "tmd":
+        encoder = GraphEncoderFactory.build("tmd", max_dist=run.depth)
+    else:
+        encoder = GraphEncoderFactory.build(run.model)
+    if run.model == "graphdino":
+        encoder.rng = np.random.default_rng(run.seed)
+    return LearnedMergeDetector(graph_encoder=encoder)
 
 
 def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
@@ -92,10 +104,10 @@ def _backbone(run: Run, root: Path | None, args) -> Path:
     """Use an explicit checkpoint root or train the missing backbone."""
     if root is None:
         return train(run, args)
-    checkpoint = root / run.name / "best.pth"
-    if not checkpoint.is_file():
-        raise FileNotFoundError(checkpoint)
-    return checkpoint
+    ckpt_path = root / run.name / "best.pth"
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(ckpt_path)
+    return ckpt_path
 
 
 def train_multimodal(run: Run, args) -> Path:
@@ -121,7 +133,9 @@ def parse_args(argv=None):
     parser.add_argument("--packs", type=Path, required=True, help="Staged patch and tree directory")
     parser.add_argument("--output", type=Path, required=True, help="Root for all training stages")
     parser.add_argument("--model", default="multimodal", choices=tuple(MODALITIES))
-    parser.add_argument("--arm", default="flat5", choices=tuple(ARBORIST_ARMS))
+    parser.add_argument(
+        "--arm", choices=tuple(ARBORIST_ARMS), help="Arborist variant (default: flat5)"
+    )
     parser.add_argument("--depth", default=256, type=int, help="Graph radius in microns")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
     parser.add_argument("--vision-root", type=Path, help="Existing resnet3d_s*/best.pth runs")
@@ -133,7 +147,7 @@ def parse_args(argv=None):
         "--enforced-recall",
         type=float,
         default=0.95,
-        help="Minimum validation recall for checkpoint selection and calibration (default: %(default)s)",
+        help="Minimum validation recall for checkpoint selection (default: %(default)s)",
     )
     parser.add_argument(
         "--epochs", type=int, help="Override epoch limit for all newly trained stages"
@@ -141,6 +155,9 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.depth <= 0 or args.batch_size < 1 or (args.epochs is not None and args.epochs < 1):
         parser.error("depth, batch size and epochs must be positive")
+    if args.arm and args.model not in ("arborist", "multimodal"):
+        parser.error("--arm is only used by Arborist models")
+    args.arm = "-" if args.model in GRAPH_BASELINES else args.arm or "flat5"
     if not 0 < args.enforced_recall <= 1:
         parser.error("--enforced-recall must be in (0, 1]")
     if args.model != "multimodal" and (args.vision_root or args.arborist_root):

@@ -14,7 +14,13 @@ VAL = "789202"
 TEST = "794495"
 BENCHMARK = "794495_unet_it2_sparse"
 
-MODALITIES = {"resnet3d": "image", "arborist": "graph", "multimodal": "image_graph"}
+GRAPH_BASELINES = ("graphdino", "morphvae", "tmd")
+MODALITIES = {
+    "resnet3d": "image",
+    "arborist": "graph",
+    "multimodal": "image_graph",
+    **dict.fromkeys(GRAPH_BASELINES, "graph"),
+}
 ARBORIST_ARMS = {"flat5": ("flat", 5), "subtree": ("subtree", 3)}
 
 
@@ -31,6 +37,8 @@ class Run:
     def name(self) -> str:
         if self.model == "resnet3d":
             return f"{self.model}_s{self.seed}"
+        if self.model in GRAPH_BASELINES:
+            return f"{self.model}_d{self.depth}_s{self.seed}"
         prefix = "resnet3d_" if self.model == "multimodal" else ""
         return f"{prefix}{self.arm}_d{self.depth}_s{self.seed}"
 
@@ -40,7 +48,7 @@ class Run:
 
     @property
     def patience(self) -> int:
-        return {"multimodal": 25, "arborist": 50, "resnet3d": 35}[self.model]
+        return {"image_graph": 25, "graph": 50, "image": 35}[MODALITIES[self.model]]
 
     @property
     def arborist_kwargs(self) -> dict:
@@ -73,18 +81,18 @@ class Pretrained:
 
     def initialize(self, run: Run) -> MergeModel:
         """Warm-start the merge model from matching vision and graph checkpoints."""
-        vision_model = self._load_checkpoint(self.vision_model_path, run.seed)
-        graph_model = self._load_checkpoint(self.graph_model_path, run.seed)
+        vision_model = self._load_ckpt(self.vision_model_path, run.seed)
+        graph_model = self._load_ckpt(self.graph_model_path, run.seed)
         self._check_graph_config(graph_model, run)
         return warm_start(MergeModel, vision_model, graph_model)
 
     @staticmethod
-    def _load_checkpoint(path: Path, seed: int) -> dict:
+    def _load_ckpt(path: Path, seed: int) -> dict:
         """Load weights on CPU and check the seed when run metadata is available."""
-        checkpoint = torch.load(path, weights_only=True, map_location="cpu")
-        if "run" in checkpoint and checkpoint["run"]["seed"] != seed:
+        ckpt = torch.load(path, weights_only=True, map_location="cpu")
+        if "run" in ckpt and ckpt["run"]["seed"] != seed:
             raise ValueError(f"Expected checkpoints for seed {seed}")
-        return checkpoint
+        return ckpt
 
     @staticmethod
     def _check_graph_config(graph_model: dict, run: Run) -> None:
