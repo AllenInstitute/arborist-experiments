@@ -23,7 +23,7 @@ from torch.utils.data import DataLoader, Dataset, get_worker_info
 
 from .augmentation import GraphAugmentations
 from .distillation import GraphDINOPretrainer
-from ... import tree_util
+from arborist_experiments.utils import tree_util
 from .graph import collate_graphs
 
 

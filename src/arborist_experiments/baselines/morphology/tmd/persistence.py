@@ -11,7 +11,7 @@ radial or path distance filtration, and its persistence image.
 
 import numpy as np
 
-from ... import tree_util
+from arborist_experiments.utils import tree_util
 
 
 def tree_distances(tree_sample, distance="radial"):

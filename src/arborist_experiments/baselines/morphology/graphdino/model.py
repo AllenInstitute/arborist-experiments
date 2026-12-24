@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from ... import tree_util
+from arborist_experiments.utils import tree_util
 from .graph import collate_graphs
 
 

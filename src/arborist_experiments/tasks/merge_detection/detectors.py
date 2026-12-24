@@ -11,7 +11,7 @@ learned from graph and image encoders or from heuristic rules.
 import torch
 import torch.nn as nn
 
-from arborist.utils.util import write_json
+from arborist.utils import util
 from neuron_proofreader.utils.ml_util import FeedForwardNet
 
 from .factory import GraphEncoderFactory
@@ -74,7 +74,7 @@ class MergeDetector(nn.Module):
         path : str
             Destination path (e.g. .../model_config.json).
         """
-        write_json(path, self.config)
+        util.write_json(path, self.config)
 
 
 class LearnedMergeDetector(MergeDetector):
@@ -108,19 +108,25 @@ class LearnedMergeDetector(MergeDetector):
         self.graph_encoder = graph_encoder
         self.vision_encoder = vision_encoder
         self.modality = "_".join(
-            name for name, enc in (("image", vision_encoder), ("graph", graph_encoder)) if enc is not None
+            name
+            for name, enc in (("image", vision_encoder), ("graph", graph_encoder))
+            if enc is not None
         )
         self.drop = nn.Dropout(dropout)
         self.head = FeedForwardNet(sum(enc.embed_dim for enc in encoders), 1, 3)
 
         # Name runs by the graph encoder, the part that differs between models
-        graph_type = "cnn3d" if graph_encoder is None else GraphEncoderFactory.name_of(graph_encoder)
+        graph_type = (
+            "cnn3d" if graph_encoder is None else GraphEncoderFactory.name_of(graph_encoder)
+        )
         self.config = {
             "detector_type": _qualname(self),
             "model_type": f"{graph_type}_{self.modality}",
-            "graph_encoder": None if graph_encoder is None else {
-                "type": graph_type, "kwargs": graph_encoder.config
-            },
+            "graph_encoder": (
+                None
+                if graph_encoder is None
+                else {"type": graph_type, "kwargs": graph_encoder.config}
+            ),
             "vision_encoder": None if vision_encoder is None else vision_encoder.config,
             "dropout": dropout,
         }
@@ -190,4 +196,6 @@ class HeuristicMergeDetector(MergeDetector):
 
     def forward(self, x):
         scores = [self.score(s) for s in self.tree_samples(x)]
-        return torch.tensor(scores, dtype=torch.float32, device=self._device_anchor.device).unsqueeze(1)
+        return torch.tensor(
+            scores, dtype=torch.float32, device=self._device_anchor.device
+        ).unsqueeze(1)

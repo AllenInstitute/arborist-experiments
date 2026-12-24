@@ -3,7 +3,7 @@
 import numpy as np
 import torch
 
-from ... import tree_util
+from arborist_experiments.utils import tree_util
 
 
 def terminal_branch_nodes(parents):

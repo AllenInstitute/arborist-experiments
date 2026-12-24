@@ -1,9 +1,3 @@
-from ...tree_util import (
-    adjacency,
-    laplacian_pe,
-    subsample,
-    tree_graph,
-)
 from .augmentation import GraphAugmentations
 from .distillation import (
     DINOLoss,
@@ -18,9 +12,5 @@ __all__ = [
     "GraphAugmentations",
     "GraphDINO",
     "GraphDINOPretrainer",
-    "adjacency",
     "collate_graphs",
-    "laplacian_pe",
-    "subsample",
-    "tree_graph",
 ]
