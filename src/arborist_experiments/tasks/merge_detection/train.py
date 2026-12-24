@@ -7,7 +7,7 @@ from pathlib import Path
 import random
 
 from neuron_proofreader.machine_learning.finetuning import StagedTrainer
-from neuron_proofreader.merge_proofreading.merge_packs import graph_pack_path
+from neuron_proofreader.merge_proofreading.merge_packs import tree_pack_path
 from neuron_proofreader.models.morphology_models import ArboristClassifier
 from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
@@ -102,7 +102,7 @@ def train_multimodal(run: Run, args) -> Path:
     """Train only the selected pair of encoders, then their residual fusion."""
     # Validate the requested radius before starting an expensive vision run.
     for brain in (*TRAIN, VAL):
-        path = graph_pack_path(args.packs, brain, run.depth)
+        path = tree_pack_path(args.packs, brain, run.depth)
         if not path.is_file():
             raise FileNotFoundError(path)
 
@@ -118,9 +118,7 @@ def train_multimodal(run: Run, args) -> Path:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--packs", type=Path, required=True, help="Staged patch and graph directory"
-    )
+    parser.add_argument("--packs", type=Path, required=True, help="Staged patch and tree directory")
     parser.add_argument("--output", type=Path, required=True, help="Root for all training stages")
     parser.add_argument("--model", default="multimodal", choices=tuple(MODALITIES))
     parser.add_argument("--arm", default="flat5", choices=tuple(ARBORIST_ARMS))

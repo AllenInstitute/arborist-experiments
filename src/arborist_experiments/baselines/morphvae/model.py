@@ -49,7 +49,7 @@ def walks(tree_sample, walk_length):
     for token in np.setdiff1d(np.arange(1, len(parents)), parents):
         pts = []
         while token > 0:
-            start = tree_sample.endpoints[token, 0]
+            start = tree_sample.positions.prox_xyz[token]
             pts.append(start + reconstruct_diffs(tree_sample.curves[token - 1][1:])[1:])
             token = parents[token]
         paths.append(np.concatenate([np.zeros((1, 3)), *pts[::-1]])[:walk_length])

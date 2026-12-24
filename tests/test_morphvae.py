@@ -26,7 +26,7 @@ def test_walks_run_from_root_to_tips():
     assert [len(p) for p in paths] == [19, 28, 28]
     assert all(np.allclose(p[0], 0) for p in paths)
     tips = np.stack([p[-1] for p in paths])
-    assert np.allclose(tips, sample.endpoints[[2, 4, 5], 1], atol=1e-4)
+    assert np.allclose(tips, sample.positions.distal_xyz[[2, 4, 5]], atol=1e-4)
     assert np.allclose(paths[1][:19], paths[2][:19])
     assert [len(p) for p in walks(sample, 16)] == [16, 16, 16]
     assert len(walks(build_tree_sample([], []), 16)) == 1
