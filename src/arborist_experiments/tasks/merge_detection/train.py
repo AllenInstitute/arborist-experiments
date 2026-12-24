@@ -48,11 +48,11 @@ def _initialize(run: Run, shape: tuple, pretrained: Pretrained | None):
     return LearnedMergeDetector(graph_encoder=encoder)
 
 
-def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
+def _run_cfg(run: Run, args, pretrained: Pretrained | None) -> dict:
     """Record only settings relevant to this stage for safe reuse."""
     parents = (pretrained.vision_model_path, pretrained.graph_model_path) if pretrained else ()
     epochs = args.epochs or run.max_epochs
-    config = {
+    cfg = {
         "model": run.model,
         "seed": run.seed,
         "epochs": epochs,
@@ -64,17 +64,17 @@ def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
         "pretrained": [str(p.resolve()) for p in parents],
     }
     if run.model != "resnet3d":
-        config.update(arm=run.arm, depth=run.subgraph_radius)
-    return config
+        cfg.update(arm=run.arm, depth=run.subgraph_radius)
+    return cfg
 
 
-def _prepare_run(directory: Path, config: dict) -> bool:
+def _prepare_run(directory: Path, cfg: dict) -> bool:
     """Check for a completed run before writing settings for a new one."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "best.pth"
     settings = directory / "run_config.json"
     if (path.exists() and not settings.exists()) or (
-        settings.exists() and json.loads(settings.read_text()) != config
+        settings.exists() and json.loads(settings.read_text()) != cfg
     ):
         raise ValueError(f"{directory}: settings missing or changed; choose a new output directory")
     if (directory / "done.json").exists():
@@ -82,7 +82,7 @@ def _prepare_run(directory: Path, config: dict) -> bool:
             raise FileNotFoundError(path)
         print(f"Using completed {path}")
         return True
-    settings.write_text(json.dumps(config, indent=2))
+    settings.write_text(json.dumps(cfg, indent=2))
     return False
 
 
@@ -106,8 +106,8 @@ def _pretrain_encoder(encoder, train_loader, directory: Path, args, seed: int) -
 def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     """Reuse a matching completed run or fit a single model."""
     directory = args.output / run.name
-    config = _run_config(run, args, pretrained)
-    if _prepare_run(directory, config):
+    cfg = _run_cfg(run, args, pretrained)
+    if _prepare_run(directory, cfg):
         return directory / "best.pth"
 
     # Only the training loader supplies trees to the self-supervised stage.
@@ -122,7 +122,7 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
     trainer = StagedTrainer(
         model,
         directory,
-        epochs=config["epochs"],
+        epochs=cfg["epochs"],
         patience=run.patience,
         device="cuda" if torch.cuda.is_available() else "cpu",
         freeze_epochs=8 if pretrained else 0,

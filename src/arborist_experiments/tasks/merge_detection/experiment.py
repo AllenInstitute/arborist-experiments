@@ -90,7 +90,7 @@ class Pretrained:
         """Warm-start the merge model from matching vision and graph checkpoints."""
         vision_model = self._load_ckpt(self.vision_model_path, run.seed)
         graph_model = self._load_ckpt(self.graph_model_path, run.seed)
-        self._check_graph_config(graph_model, run)
+        self._check_graph_cfg(graph_model, run)
         return warm_start(MergeModel, vision_model, graph_model)
 
     @staticmethod
@@ -102,12 +102,12 @@ class Pretrained:
         return ckpt
 
     @staticmethod
-    def _check_graph_config(graph_model: dict, run: Run) -> None:
+    def _check_graph_cfg(graph_model: dict, run: Run) -> None:
         """Check the subgraph radius and Arborist variant."""
         if "run" in graph_model and graph_model["run"]["depth"] != run.subgraph_radius:
             raise ValueError(f"Expected a graph checkpoint with radius {run.subgraph_radius} µm")
 
-        config = graph_model["config"]["arborist"]
-        arm = (config["graph_pooling"], config["graph_n_layers"])
+        cfg = graph_model["config"]["arborist"]
+        arm = (cfg["graph_pooling"], cfg["graph_n_layers"])
         if arm != ARBORIST_ARMS[run.arm]:
             raise ValueError(f"Expected a {run.arm} graph checkpoint")
