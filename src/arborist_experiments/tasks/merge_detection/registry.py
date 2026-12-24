@@ -55,6 +55,16 @@ def build_graph_encoder(spec):
     return None if spec is None else GraphEncoderFactory.build(spec["type"], **spec["kwargs"])
 
 
+def build_learned_detector(config: dict) -> LearnedMergeDetector:
+    """Rebuild learned encoders without importing classes named in a checkpoint."""
+    vision = config["vision_encoder"]
+    return LearnedMergeDetector(
+        graph_encoder=build_graph_encoder(config["graph_encoder"]),
+        vision_encoder=None if vision is None else VisionEncoder(**vision),
+        dropout=config["dropout"],
+    )
+
+
 def build_detector(config):
     """
     Instantiates an untrained detector from a config saved by ``save``.
@@ -70,11 +80,7 @@ def build_detector(config):
     """
     detector_cls = resolve(config["detector_type"])
     if detector_cls is LearnedMergeDetector:
-        return LearnedMergeDetector(
-            graph_encoder=build_graph_encoder(config["graph_encoder"]),
-            vision_encoder=None if config["vision_encoder"] is None else VisionEncoder(**config["vision_encoder"]),
-            dropout=config["dropout"],
-        )
+        return build_learned_detector(config)
     if detector_cls is HeuristicMergeDetector:
         return HeuristicMergeDetector(
             resolve(config["rules"]), weights=config["weights"], **config["rule_kwargs"]
@@ -98,11 +104,8 @@ def load_detector(path, map_location=None):
     -------
     MergeDetector
     """
-    checkpoint = torch.load(path, map_location=map_location, weights_only=False)
-    model = build_detector(checkpoint["config"])
-    state_dict = {
-        (k[len("_orig_mod."):] if k.startswith("_orig_mod.") else k): v
-        for k, v in checkpoint["state_dict"].items()
-    }
+    ckpt = torch.load(path, map_location=map_location, weights_only=False)
+    model = build_detector(ckpt["config"])
+    state_dict = {k.removeprefix("_orig_mod."): v for k, v in ckpt["state_dict"].items()}
     model.load_state_dict(state_dict)
     return model

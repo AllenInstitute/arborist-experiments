@@ -24,6 +24,7 @@ dependencies = [
 [project.scripts]
 stage-merge = "arborist_experiments.tasks.merge_detection.stage:main"
 train-merge = "arborist_experiments.tasks.merge_detection.train:main"
+evaluate-merge = "arborist_experiments.tasks.merge_detection.evaluate:main"
 train-multimodal-arborist = "arborist_experiments.tasks.merge_detection.train:main"
 
 [project.optional-dependencies]
