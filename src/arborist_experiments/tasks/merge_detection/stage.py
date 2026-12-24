@@ -16,7 +16,7 @@ from neuron_proofreader.merge_proofreading.merge_packs import (
     tree_pack_path,
     write_patch_pack,
 )
-from neuron_proofreader.utils.graph_util import subgraph_to_tree_sample
+from neuron_proofreader.utils import graph_util
 
 from .benchmark_it2 import benchmark_sites
 from .experiment import BENCHMARK, DEFAULT_SUBGRAPH_RADIUS, TEST, TRAIN, VAL
@@ -114,7 +114,7 @@ class Sites:
     def _save_trees(self, path: Path, subgraph_radius: int, voxels: list[list[int]]) -> None:
         """Extract rooted trees in the same order as the image patches."""
         trees = [
-            subgraph_to_tree_sample(self.graph.rooted_subgraph(node, subgraph_radius), 0)
+            graph_util.subgraph_to_tree_sample(self.graph.rooted_subgraph(node, subgraph_radius), 0)
             for node in self.nodes
         ]
         save_tree_pack(path, trees, voxels)

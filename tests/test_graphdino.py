@@ -6,12 +6,9 @@ from arborist_experiments.baselines.morphology.graphdino import (
     GraphAugmentations,
     GraphDINO,
     GraphDINOPretrainer,
-    adjacency,
     collate_graphs,
-    laplacian_pe,
-    subsample,
-    tree_graph,
 )
+from arborist_experiments.utils import tree_util
 from arborist_experiments.baselines.morphology.graphdino.graph import terminal_branch_nodes
 from arborist_experiments.baselines.morphology.graphdino.pretrain import (
     learning_rate,
@@ -34,7 +31,11 @@ def make_tree_sample(n_pts=30, seed=0):
 
 
 def is_tree(parents):
-    return parents[0] == -1 and (parents[1:] < np.arange(1, len(parents))).all() and (parents[1:] >= 0).all()
+    return (
+        parents[0] == -1
+        and (parents[1:] < np.arange(1, len(parents))).all()
+        and (parents[1:] >= 0).all()
+    )
 
 
 def n_branch_points(parents):
@@ -43,7 +44,7 @@ def n_branch_points(parents):
 
 def test_tree_graph_matches_endpoints():
     sample = make_tree_sample()
-    xyz, parents = tree_graph(sample)
+    xyz, parents = tree_util.tree_graph(sample)
     assert len(xyz) == 1 + 5 * 29
     assert is_tree(parents)
     leaves = np.setdiff1d(np.arange(len(parents)), parents)
@@ -52,14 +53,14 @@ def test_tree_graph_matches_endpoints():
 
 
 def test_subsample_keeps_branch_points():
-    xyz, parents = tree_graph(make_tree_sample())
-    sub_xyz, sub_parents = subsample(xyz, parents, 40, np.random.default_rng(0))
+    xyz, parents = tree_util.tree_graph(make_tree_sample())
+    sub_xyz, sub_parents = tree_util.subsample(xyz, parents, 40, np.random.default_rng(0))
     assert len(sub_xyz) == len(sub_parents) == 40
     assert is_tree(sub_parents)
     assert n_branch_points(sub_parents) == 2
     assert np.allclose(sub_xyz[0], 0)
     assert (sub_xyz[:, None] == xyz[None]).all(axis=2).any(axis=1).all()
-    assert subsample(xyz, parents, len(parents) + 1, None)[1] is parents
+    assert tree_util.subsample(xyz, parents, len(parents) + 1, None)[1] is parents
 
 
 def test_terminal_branch_nodes():
@@ -69,16 +70,16 @@ def test_terminal_branch_nodes():
 
 def test_laplacian_pe():
     parents = np.array([-1, 0, 1, 1, 3])
-    adj = torch.from_numpy(adjacency(parents))[None]
+    adj = torch.from_numpy(tree_util.adjacency(parents))[None]
     assert torch.equal(adj[0].diagonal(), torch.ones(5))
-    pe = laplacian_pe(adj, 8)[0]
+    pe = tree_util.laplacian_pe(adj, 8)[0]
     assert pe.shape == (5, 8)
     assert torch.allclose(pe[:, 4:], torch.zeros(5, 4))
     assert torch.allclose(pe[:, :4].T @ pe[:, :4], torch.eye(4), atol=1e-5)
 
 
 def test_augmentations():
-    xyz, parents = tree_graph(make_tree_sample())
+    xyz, parents = tree_util.tree_graph(make_tree_sample())
     augment = GraphAugmentations(n_nodes=50, n_deleted_branches=2, seed=0)
     aug_xyz, aug_parents = augment(xyz, parents)
     assert len(aug_xyz) == len(aug_parents) == 50
@@ -90,7 +91,12 @@ def test_augmentations():
     uncut_parents = GraphAugmentations(n_nodes=len(parents)).delete_branches(xyz, parents)[1]
     assert np.array_equal(uncut_parents, parents)
 
-    rigid = {"jitter_sigma": 0, "translation_sigma": 0, "n_deleted_branches": 0, "n_nodes": len(parents)}
+    rigid = {
+        "jitter_sigma": 0,
+        "translation_sigma": 0,
+        "n_deleted_branches": 0,
+        "n_nodes": len(parents),
+    }
     rot_xyz = GraphAugmentations(**rigid)(xyz, parents)[0]
     assert not np.allclose(rot_xyz, xyz, atol=1e-2)
     dists = np.linalg.norm(xyz[:, None] - xyz[None], axis=2)
@@ -114,7 +120,7 @@ def test_encoder_in_detector():
 
 
 def test_pretrainer_step():
-    graphs = [tree_graph(make_tree_sample(seed=i)) for i in range(4)]
+    graphs = [tree_util.tree_graph(make_tree_sample(seed=i)) for i in range(4)]
     augment = GraphAugmentations(n_nodes=40, seed=0)
     views = [[augment(*g) for g in graphs] for _ in range(2)]
     pretrainer = GraphDINOPretrainer(GraphDINO(n_layers=2, n_nodes=40), out_dim=50)
@@ -127,7 +133,9 @@ def test_pretrainer_step():
     assert all(p.grad is None for p in pretrainer.teacher.parameters())
     assert pretrainer.loss.center.abs().sum() > 0
     pretrainer.update_teacher()
-    assert any(not torch.equal(a, b) for a, b in zip(teacher_before, pretrainer.teacher.parameters()))
+    assert any(
+        not torch.equal(a, b) for a, b in zip(teacher_before, pretrainer.teacher.parameters())
+    )
 
 
 def test_learning_rate():
@@ -137,13 +145,20 @@ def test_learning_rate():
 
 
 def test_pretrain(tmp_path):
-    graphs = [tree_graph(make_tree_sample(seed=i)) for i in range(6)]
-    graphs.append(tree_graph(make_tree_sample(n_pts=5)))
+    graphs = [tree_util.tree_graph(make_tree_sample(seed=i)) for i in range(6)]
+    graphs.append(tree_util.tree_graph(make_tree_sample(n_pts=5)))
     encoder = GraphDINO(n_layers=2, n_nodes=40)
     before = encoder.cls_token.detach().clone()
     pretrain(
-        encoder, graphs, tmp_path, max_iter=3, batch_size=4, num_workers=0, save_every=2,
-        device="cpu", out_dim=50,
+        encoder,
+        graphs,
+        tmp_path,
+        max_iter=3,
+        batch_size=4,
+        num_workers=0,
+        save_every=2,
+        device="cpu",
+        out_dim=50,
     )
     assert not torch.equal(before, encoder.cls_token)
     assert (tmp_path / "graphdino_pretrainer.pth").exists()

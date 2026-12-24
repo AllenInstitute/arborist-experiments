@@ -6,7 +6,7 @@ from pathlib import Path
 
 from neuron_proofreader.machine_learning.finetuning import detector_from_ckpt
 from neuron_proofreader.merge_proofreading.merge_packs import MergePack, PackedMergeLoader
-from neuron_proofreader.utils.ml_util import TensorDict, inference_autocast
+from neuron_proofreader.utils import ml_util
 import numpy as np
 import pandas as pd
 import torch
@@ -91,8 +91,8 @@ def _predict_sites(model, pack: MergePack, batch_size: int, device: str) -> np.n
     """Predict one probability per site in pack order, without augmentation."""
     predictions = []
     for inputs, _ in PackedMergeLoader([pack], batch_size):
-        with inference_autocast(device):
-            logits = model(TensorDict.move(inputs, device))
+        with ml_util.inference_autocast(device):
+            logits = model(ml_util.TensorDict.move(inputs, device))
         predictions.append(logits.float().sigmoid().flatten().cpu().numpy())
     scores = np.concatenate(predictions)
     if len(scores) != len(pack.sites) or not np.isfinite(scores).all():

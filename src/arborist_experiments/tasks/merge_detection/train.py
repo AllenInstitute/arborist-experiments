@@ -12,9 +12,13 @@ from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
 import torch
 
-from arborist_experiments.baselines.morphology.graphdino import tree_graph
-from arborist_experiments.baselines.morphology.graphdino.pretrain import pretrain as pretrain_graphdino
-from arborist_experiments.baselines.morphology.morphvae.pretrain import pretrain as pretrain_morphvae
+from arborist_experiments.utils import tree_util
+from arborist_experiments.baselines.morphology.graphdino.pretrain import (
+    pretrain as pretrain_graphdino,
+)
+from arborist_experiments.baselines.morphology.morphvae.pretrain import (
+    pretrain as pretrain_morphvae,
+)
 
 from .detectors import LearnedMergeDetector
 from .experiment import (
@@ -97,7 +101,7 @@ def _pretrain_encoder(encoder, train_loader, directory: Path, args, seed: int) -
     """Pretrain on the training trees before balanced sampling."""
     trees = (tree for pack in train_loader.packs for tree in pack.trees)
     if args.pretrain_steps:
-        graphs = [tree_graph(tree) for tree in trees]
+        graphs = [tree_util.tree_graph(tree) for tree in trees]
         pretrain_graphdino(encoder, graphs, directory, max_iter=args.pretrain_steps, seed=seed)
     else:
         pretrain_morphvae(encoder, trees, directory, n_epochs=args.pretrain_epochs)

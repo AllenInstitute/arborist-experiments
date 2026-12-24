@@ -12,11 +12,8 @@ node jitter and translation.
 import numpy as np
 
 from arborist.data.augmentation import sample_orthogonal_matrix
-from .graph import (
-    subsample,
-    take_nodes,
-    terminal_branch_nodes,
-)
+from arborist_experiments.utils import tree_util
+from .graph import terminal_branch_nodes
 
 
 class GraphAugmentations:
@@ -77,7 +74,7 @@ class GraphAugmentations:
         parents : numpy.ndarray
         """
         xyz, parents = self.delete_branches(xyz, parents)
-        xyz, parents = subsample(xyz, parents, self.n_nodes, self.rng)
+        xyz, parents = tree_util.subsample(xyz, parents, self.n_nodes, self.rng)
 
         # Rotate about the centroid without mirroring, then jitter each node.
         if self.rotate:
@@ -111,4 +108,4 @@ class GraphAugmentations:
             if n_kept - len(branch) >= self.n_nodes:
                 keep[branch] = False
                 n_kept -= len(branch)
-        return take_nodes(xyz, parents, keep)
+        return tree_util.take_nodes(xyz, parents, keep)
