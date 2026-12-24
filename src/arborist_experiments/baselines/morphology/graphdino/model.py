@@ -19,7 +19,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from arborist_experiments.baselines.graphdino.graph import (
+from .graph import (
     collate_graphs,
     subsample,
     tree_graph,

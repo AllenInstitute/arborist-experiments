@@ -12,7 +12,7 @@ node jitter and translation.
 import numpy as np
 
 from arborist.data.augmentation import sample_orthogonal_matrix
-from arborist_experiments.baselines.graphdino.graph import (
+from .graph import (
     subsample,
     take_nodes,
     terminal_branch_nodes,
