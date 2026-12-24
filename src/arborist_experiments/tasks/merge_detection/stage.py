@@ -29,7 +29,7 @@ TRAIN_WINDOW = (106, 106, 106)  # Allow a five-voxel shift in either direction.
 
 def _load_curated_brain(brain: str, directory: Path) -> BrainDataset:
     """Snap curated annotations to the fragment graph."""
-    graph_config = GraphConfig(
+    graph_cfg = GraphConfig(
         anisotropy=(0.748, 0.748, 1.0),
         min_cable_length=40,
         node_spacing=5,
@@ -40,7 +40,7 @@ def _load_curated_brain(brain: str, directory: Path) -> BrainDataset:
         brain,
         str(directory),
         str(directory / "fragments/world"),
-        graph_config=graph_config,
+        graph_cfg=graph_cfg,
         annotated_only=brain == "715345",
     )
 
@@ -91,8 +91,8 @@ class Sites:
 
         # Stream patches to disk without retaining the full brain in memory.
         window = TRAIN_WINDOW if name in TRAIN else PATCH_SHAPE
-        config = ImageConfig(img_path=img, patch_shape=PATCH_SHAPE, mask_kernel_size=5)
-        reader = DetectionPatchLoader(self.graph, config)
+        img_cfg = ImageConfig(img_path=img, patch_shape=PATCH_SHAPE, mask_kernel_size=5)
+        reader = DetectionPatchLoader(self.graph, img_cfg)
         patches = self.read_patches(reader, window)
         voxels = write_patch_pack(
             root, name, window, PATCH_SHAPE, self.data, patches, self.metadata
