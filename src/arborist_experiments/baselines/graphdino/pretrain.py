@@ -122,6 +122,7 @@ def pretrain(
     save_every=10000,
     log_every=100,
     device=None,
+    seed=None,
     **pretrainer_kwargs,
 ):
     """
@@ -157,6 +158,8 @@ def pretrain(
         Steps between printed losses. Default is 100.
     device : str or torch.device, optional
         Defaults to the GPU if there is one.
+    seed : int, optional
+        Seed for the initial graph subsampling and single-process view generation.
     **pretrainer_kwargs
         Forwarded to ``GraphDINOPretrainer``.
 
@@ -165,11 +168,15 @@ def pretrain(
     GraphDINOPretrainer
     """
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    augment = augment or GraphAugmentations(n_nodes=encoder.n_nodes)
-    dataset = ViewDataset(graphs, augment, min_nodes=min_nodes)
+    augment = augment or GraphAugmentations(n_nodes=encoder.n_nodes, seed=seed)
+    dataset = ViewDataset(graphs, augment, min_nodes=min_nodes, seed=seed)
     print(f"Pretraining on {len(dataset)} of {len(graphs)} graphs")
     if len(dataset) < batch_size:
-        raise ValueError(f"{len(dataset)} graphs do not fill a batch of {batch_size}")
+        minimum = augment.n_nodes if min_nodes is None else min_nodes
+        raise ValueError(
+            f"GraphDINO needs {batch_size} training graphs with at least {minimum} nodes; "
+            f"found {len(dataset)}"
+        )
     loader = DataLoader(
         dataset,
         batch_size=batch_size,
@@ -206,8 +213,8 @@ def pretrain(
                 )
                 running_loss = 0.0
             if step % save_every == 0:
-                state = {"step": step, "state_dict": pretrainer.state_dict()}
-                torch.save(state, os.path.join(out_dir, "graphdino_pretrainer.pth"))
+                ckpt = {"step": step, "state_dict": pretrainer.state_dict()}
+                torch.save(ckpt, os.path.join(out_dir, "graphdino_pretrainer.pth"))
             if step == max_iter:
                 break
     encoder.save(os.path.join(out_dir, "graphdino_encoder.pth"))

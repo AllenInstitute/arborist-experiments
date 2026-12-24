@@ -13,6 +13,10 @@ from neuron_proofreader.models.vision_models import ResNet3D18
 import numpy as np
 import torch
 
+from arborist_experiments.baselines.graphdino import tree_graph
+from arborist_experiments.baselines.graphdino.pretrain import pretrain as pretrain_graphdino
+from arborist_experiments.baselines.morphvae.pretrain import pretrain as pretrain_morphvae
+
 from .detectors import LearnedMergeDetector
 from .experiment import ARBORIST_ARMS, GRAPH_BASELINES, MODALITIES, TRAIN, VAL, Pretrained, Run
 from .factory import GraphEncoderFactory
@@ -56,34 +60,55 @@ def _run_config(run: Run, args, pretrained: Pretrained | None) -> dict:
     return config
 
 
-def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
-    """Reuse a matching completed run or fit a single model."""
-    directory = args.output / run.name
+def _prepare_run(directory: Path, config: dict) -> bool:
+    """Check for a completed run before writing settings for a new one."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "best.pth"
-    config = _run_config(run, args, pretrained)
-
-    # Refuse to overwrite a different run.
     settings = directory / "run_config.json"
     if (path.exists() and not settings.exists()) or (
         settings.exists() and json.loads(settings.read_text()) != config
     ):
         raise ValueError(f"{directory}: settings missing or changed; choose a new output directory")
-    done = directory / "done.json"
-    if done.exists():
+    if (directory / "done.json").exists():
         if not path.is_file():
             raise FileNotFoundError(path)
         print(f"Using completed {path}")
-        return path
+        return True
+    settings.write_text(json.dumps(config, indent=2))
+    return False
 
-    # Seed before model construction, even when earlier stages were skipped.
-    random.seed(run.seed)
-    np.random.seed(run.seed)
-    torch.manual_seed(run.seed)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+def _seed(seed: int) -> None:
+    """Keep each training stage independent of earlier stages."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def _pretrain_encoder(encoder, train_loader, directory: Path, args, seed: int) -> None:
+    """Pretrain on the training trees before balanced sampling."""
+    trees = (tree for pack in train_loader.packs for tree in pack.trees)
+    if args.pretrain_steps:
+        graphs = [tree_graph(tree) for tree in trees]
+        pretrain_graphdino(encoder, graphs, directory, max_iter=args.pretrain_steps, seed=seed)
+    else:
+        pretrain_morphvae(encoder, trees, directory, n_epochs=args.pretrain_epochs)
+
+
+def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
+    """Reuse a matching completed run or fit a single model."""
+    directory = args.output / run.name
+    config = _run_config(run, args, pretrained)
+    if _prepare_run(directory, config):
+        return directory / "best.pth"
+
+    # Only the training loader supplies trees to the self-supervised stage.
+    _seed(run.seed)
     train_loader, val_loader = run.loaders(args.packs, args.batch_size)
     model = _initialize(run, train_loader.packs[0].patch_shape, pretrained)
-    settings.write_text(json.dumps(config, indent=2))
+    if args.pretrain_steps or args.pretrain_epochs:
+        _pretrain_encoder(model.graph_encoder, train_loader, directory, args, run.seed)
+        _seed(run.seed)
 
     # Train this stage using the benchmark's validation recall floor.
     trainer = StagedTrainer(
@@ -91,13 +116,13 @@ def train(run: Run, args, pretrained: Pretrained | None = None) -> Path:
         directory,
         epochs=config["epochs"],
         patience=run.patience,
-        device=device,
+        device="cuda" if torch.cuda.is_available() else "cpu",
         freeze_epochs=8 if pretrained else 0,
         enforced_recall=args.enforced_recall,
     )
     summary = trainer.run(train_loader, val_loader, run_metadata=asdict(run))
-    done.write_text(json.dumps(summary, indent=2))
-    return path
+    (directory / "done.json").write_text(json.dumps(summary, indent=2))
+    return directory / "best.pth"
 
 
 def _backbone(run: Run, root: Path | None, args) -> Path:
@@ -128,6 +153,21 @@ def train_multimodal(run: Run, args) -> Path:
     return train(run, args, pretrained)
 
 
+def _select_arm(args, parser: argparse.ArgumentParser) -> str:
+    """Keep pretrained and supervised-only runs separate in paths and reports."""
+    if args.arm and args.model not in ("arborist", "multimodal"):
+        parser.error("--arm is only used by Arborist models")
+    if args.pretrain_steps is not None:
+        if args.model != "graphdino" or args.pretrain_steps < 1:
+            parser.error("--pretrain-steps requires graphdino and a positive step count")
+        return f"steps{args.pretrain_steps}"
+    if args.pretrain_epochs is not None:
+        if args.model != "morphvae" or args.pretrain_epochs < 1:
+            parser.error("--pretrain-epochs requires morphvae and a positive epoch count")
+        return f"epochs{args.pretrain_epochs}"
+    return "-" if args.model in GRAPH_BASELINES else args.arm or "flat5"
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packs", type=Path, required=True, help="Staged patch and tree directory")
@@ -142,22 +182,21 @@ def parse_args(argv=None):
     parser.add_argument(
         "--arborist-root", type=Path, help="Existing <arm>_d<depth>_s*/best.pth runs"
     )
-    parser.add_argument("--batch-size", type=int, default=16)
+    pretraining = parser.add_mutually_exclusive_group()
+    pretraining.add_argument("--pretrain-steps", type=int, help="GraphDINO self-distillation steps")
+    pretraining.add_argument("--pretrain-epochs", type=int, help="MorphVAE reconstruction epochs")
+    parser.add_argument("--batch-size", type=int, default=16, help="Supervised batch size")
     parser.add_argument(
         "--enforced-recall",
         type=float,
         default=0.95,
         help="Minimum validation recall for checkpoint selection (default: %(default)s)",
     )
-    parser.add_argument(
-        "--epochs", type=int, help="Override epoch limit for all newly trained stages"
-    )
+    parser.add_argument("--epochs", type=int, help="Override epoch limit for all supervised stages")
     args = parser.parse_args(argv)
     if args.depth <= 0 or args.batch_size < 1 or (args.epochs is not None and args.epochs < 1):
         parser.error("depth, batch size and epochs must be positive")
-    if args.arm and args.model not in ("arborist", "multimodal"):
-        parser.error("--arm is only used by Arborist models")
-    args.arm = "-" if args.model in GRAPH_BASELINES else args.arm or "flat5"
+    args.arm = _select_arm(args, parser)
     if not 0 < args.enforced_recall <= 1:
         parser.error("--enforced-recall must be in (0, 1]")
     if args.model != "multimodal" and (args.vision_root or args.arborist_root):
