@@ -24,7 +24,8 @@ from torch.nn.utils.rnn import pack_padded_sequence
 
 from arborist.data.datasets import collate_curves
 from arborist.models.transformer import BaseModel
-from arborist.utils import geometry
+
+from arborist_experiments.utils import tree_util
 
 
 def walks(tree_sample, walk_length):
@@ -51,7 +52,7 @@ def walks(tree_sample, walk_length):
         pts = []
         while token > 0:
             start = tree_sample.positions.prox_xyz[token]
-            pts.append(start + geometry.reconstruct_diffs(tree_sample.curves[token - 1][1:])[1:])
+            pts.append(tree_util.curve_xyz(tree_sample.curves[token - 1], start)[1:])
             token = parents[token]
         paths.append(np.concatenate([np.zeros((1, 3)), *pts[::-1]])[:walk_length])
     return paths or [np.zeros((1, 3))]

@@ -4,9 +4,16 @@ A graph is a pair ``(xyz, parents)`` with the root at index 0 and every node
 listed after its parent (``parents[0] == -1``).
 """
 
+from arborist.utils import geometry
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+
+def curve_xyz(curve, start=None):
+    """Reconstruct (N, 3) coordinates from a leading-zero difference curve."""
+    pts = geometry.reconstruct_diffs(curve[1:])
+    return pts if start is None else start + pts
 
 
 def tree_graph(tree_sample):
@@ -21,7 +28,7 @@ def tree_graph(tree_sample):
     n = 1
     for i, curve in enumerate(tree_sample.curves, start=1):
         anchor = distal[max(int(tree_sample.parents[i]), 0)]
-        pts = tree_sample.positions.prox_xyz[i] + np.cumsum(curve, axis=0)[1:]
+        pts = curve_xyz(curve, tree_sample.positions.prox_xyz[i])[1:]
         if len(pts):
             xyz.append(pts)
             parents.extend([anchor, *range(n, n + len(pts) - 1)])

@@ -28,6 +28,8 @@ of the parent) does not fire; they should be tuned on validation sites.
 
 import numpy as np
 
+from arborist_experiments.utils import tree_util
+
 
 def root_directions(tree_sample, comparison_distance=20.0, offset=0.0):
     """
@@ -53,7 +55,7 @@ def root_directions(tree_sample, comparison_distance=20.0, offset=0.0):
     """
     dirs = []
     for k in tree_sample.root_curve_indices:
-        xyz = np.cumsum(np.asarray(tree_sample.curves[k], dtype=np.float64), axis=0)
+        xyz = tree_util.curve_xyz(np.asarray(tree_sample.curves[k], dtype=np.float64))
         arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(xyz, axis=0), axis=1))])
         start = xyz[min(np.searchsorted(arc, offset), len(xyz) - 1)]
         end = xyz[min(np.searchsorted(arc, offset + comparison_distance), len(xyz) - 1)]
