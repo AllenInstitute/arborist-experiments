@@ -3,25 +3,7 @@
 import numpy as np
 import torch
 
-from ...tree_util import (
-    adjacency,
-    laplacian_pe,
-    n_children,
-    subsample,
-    take_nodes,
-    tree_graph,
-)
-
-__all__ = [
-    "adjacency",
-    "collate_graphs",
-    "laplacian_pe",
-    "n_children",
-    "subsample",
-    "take_nodes",
-    "terminal_branch_nodes",
-    "tree_graph",
-]
+from ... import tree_util
 
 
 def terminal_branch_nodes(parents):
@@ -39,7 +21,7 @@ def terminal_branch_nodes(parents):
     numpy.ndarray
         Node indices.
     """
-    children = n_children(parents)
+    children = tree_util.n_children(parents)
     nodes = []
     for i in np.flatnonzero(children[1:] == 0) + 1:
         while i > 0 and children[i] <= 1:
@@ -80,16 +62,16 @@ def collate_graphs(graphs, pe_dim):
     for i, (xyz_i, parents) in enumerate(graphs):
         n = sizes[i]
         xyz[i, :n] = xyz_i
-        adj[i, 1 : n + 1, 1 : n + 1] = adjacency(parents)
+        adj[i, 1 : n + 1, 1 : n + 1] = tree_util.adjacency(parents)
         pad_mask[i, : n + 1] = False
     adj[:, 0, 0] = 1
 
     xyz, adj, pad_mask = torch.from_numpy(xyz), torch.from_numpy(adj), torch.from_numpy(pad_mask)
     if min(sizes) == N:
-        pe = laplacian_pe(adj[:, 1:, 1:], pe_dim)
+        pe = tree_util.laplacian_pe(adj[:, 1:, 1:], pe_dim)
     else:
         # Padded nodes would add eigenvalues of their own to the spectrum
         pe = torch.zeros(B, N, pe_dim)
         for i, n in enumerate(sizes):
-            pe[i, :n] = laplacian_pe(adj[i : i + 1, 1 : n + 1, 1 : n + 1], pe_dim)[0]
+            pe[i, :n] = tree_util.laplacian_pe(adj[i : i + 1, 1 : n + 1, 1 : n + 1], pe_dim)[0]
     return xyz, pe, adj, pad_mask

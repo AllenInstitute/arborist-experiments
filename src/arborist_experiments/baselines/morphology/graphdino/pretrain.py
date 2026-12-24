@@ -23,7 +23,7 @@ from torch.utils.data import DataLoader, Dataset, get_worker_info
 
 from .augmentation import GraphAugmentations
 from .distillation import GraphDINOPretrainer
-from ...tree_util import subsample
+from ... import tree_util
 from .graph import collate_graphs
 
 
@@ -54,7 +54,7 @@ class ViewDataset(Dataset):
         rng = np.random.default_rng(seed)
         min_nodes = augment.n_nodes if min_nodes is None else min_nodes
         self.graphs = [
-            subsample(xyz, parents, max_nodes, rng)
+            tree_util.subsample(xyz, parents, max_nodes, rng)
             for xyz, parents in graphs
             if len(parents) >= min_nodes
         ]

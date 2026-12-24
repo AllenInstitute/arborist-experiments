@@ -11,7 +11,7 @@ radial or path distance filtration, and its persistence image.
 
 import numpy as np
 
-from ...tree_util import children_from_parents
+from ... import tree_util
 
 
 def tree_distances(tree_sample, distance="radial"):
@@ -68,7 +68,7 @@ def persistence_barcode(tree_sample, distance="radial"):
 
     # Filtration value and children of each token
     f = tree_distances(tree_sample, distance)
-    children = children_from_parents(tree_sample.parents)
+    children = tree_util.children_from_parents(tree_sample.parents)
 
     # Depth of each token's distal node
     depth = tree_sample.positions.distal_hops

@@ -20,7 +20,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from ...tree_util import sample_trees
+from ... import tree_util
 from .graph import collate_graphs
 
 
@@ -190,5 +190,7 @@ class GraphDINO(BaseModel):
         torch.Tensor
             Shape (B, d_token).
         """
-        graphs = sample_trees(tree_samples, self.n_nodes, self.rng if self.training else None)
+        graphs = tree_util.sample_trees(
+            tree_samples, self.n_nodes, self.rng if self.training else None
+        )
         return self.encode_graphs(graphs)
