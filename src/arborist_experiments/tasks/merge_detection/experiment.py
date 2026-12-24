@@ -38,7 +38,8 @@ class Run:
         if self.model == "resnet3d":
             return f"{self.model}_s{self.seed}"
         if self.model in GRAPH_BASELINES:
-            return f"{self.model}_d{self.depth}_s{self.seed}"
+            variant = "" if self.arm == "-" else f"_{self.arm}"
+            return f"{self.model}{variant}_d{self.depth}_s{self.seed}"
         prefix = "resnet3d_" if self.model == "multimodal" else ""
         return f"{prefix}{self.arm}_d{self.depth}_s{self.seed}"
 
