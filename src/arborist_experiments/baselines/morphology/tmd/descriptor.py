@@ -11,9 +11,9 @@ per TreeSample out), so a task head can take it in place of Arborist and
 the head is the only trained part, as in the paper.
 """
 
+from arborist.models.transformer import BaseModel
 import numpy as np
 import torch
-import torch.nn as nn
 
 from .persistence import (
     persistence_barcode,
@@ -21,7 +21,7 @@ from .persistence import (
 )
 
 
-class TMD(nn.Module):
+class TMD(BaseModel):
     """
     Parameter-free graph descriptor: the flattened TMD persistence image of
     a rooted subgraph.

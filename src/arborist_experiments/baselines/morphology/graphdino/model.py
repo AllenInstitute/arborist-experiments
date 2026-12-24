@@ -15,6 +15,7 @@ The architecture and the parameter names follow the authors' code
 (github.com/marissaweis/ssl_neuron).
 """
 
+from arborist.models.transformer import BaseModel
 import numpy as np
 import torch
 import torch.nn as nn
@@ -69,7 +70,7 @@ class ACAttention(nn.Module):
         B, T, D = x.shape
         q, k, v = self.qkv_projection(x).view(B, T, 3, self.n_heads, D).permute(2, 0, 3, 1, 4)
         lam, gamma = self.predict_gamma(x).exp().unbind(dim=-1)
-        logits = q @ k.transpose(-1, -2) * D ** -0.5
+        logits = q @ k.transpose(-1, -2) * D**-0.5
         logits = lam[:, None, :, None] * logits + gamma[:, None, :, None] * adj[:, None]
         logits = logits.masked_fill(pad_mask[:, None, None, :], float("-inf"))
         out = (logits.softmax(dim=-1) @ v).transpose(1, 2).reshape(B, T, -1)
@@ -95,7 +96,7 @@ class Block(nn.Module):
         return x + self.mlp(x)
 
 
-class GraphDINO(nn.Module):
+class GraphDINO(BaseModel):
     """
     GraphDINO graph encoder. The defaults are the configuration of the
     authors' released checkpoint.
@@ -199,13 +200,3 @@ class GraphDINO(nn.Module):
             rng = self.rng if self.training else np.random.default_rng(0)
             graphs.append(subsample(*tree_graph(tree_sample), self.n_nodes, rng))
         return self.encode_graphs(graphs)
-
-    def save(self, path):
-        torch.save({"config": self.config, "state_dict": self.state_dict()}, path)
-
-    @classmethod
-    def load(cls, path, map_location=None):
-        ckpt = torch.load(path, map_location=map_location, weights_only=True)
-        model = cls(**ckpt["config"])
-        model.load_state_dict(ckpt["state_dict"])
-        return model

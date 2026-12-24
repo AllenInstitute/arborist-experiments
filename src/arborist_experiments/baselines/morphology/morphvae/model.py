@@ -23,6 +23,7 @@ import torch.nn as nn
 from torch.nn.utils.rnn import pack_padded_sequence
 
 from arborist.data.datasets import collate_curves
+from arborist.models.transformer import BaseModel
 from arborist.utils.geometry import reconstruct_diffs
 
 
@@ -76,9 +77,9 @@ def sample_vmf(mu, kappa, n_samples=5):
         Shape (B, D).
     """
     d = mu.shape[1] - 1
-    b = d / (np.sqrt(4 * kappa ** 2 + d ** 2) + 2 * kappa)
+    b = d / (np.sqrt(4 * kappa**2 + d**2) + 2 * kappa)
     x = (1 - b) / (1 + b)
-    c = kappa * x + d * np.log(1 - x ** 2)
+    c = kappa * x + d * np.log(1 - x**2)
     w = np.empty(n_samples * len(mu), dtype=np.float32)
     todo = np.arange(len(w))
     while len(todo):
@@ -92,10 +93,10 @@ def sample_vmf(mu, kappa, n_samples=5):
     v = torch.randn(n_samples, *mu.shape, device=mu.device)
     v = v - (v * mu).sum(dim=-1, keepdim=True) * mu
     v = v / v.norm(dim=-1, keepdim=True)
-    return (w * mu + (1 - w ** 2).sqrt() * v).mean(dim=0)
+    return (w * mu + (1 - w**2).sqrt() * v).mean(dim=0)
 
 
-class MorphVAE(nn.Module):
+class MorphVAE(BaseModel):
     """
     MorphVAE graph encoder. The defaults are the authors' best model.
 
@@ -241,8 +242,7 @@ class MorphVAE(nn.Module):
         # Layout of the decoder states in the authors' code
         states = self.from_latent(z).reshape(W, -1, 2)
         hidden, cell = (
-            states[:, :, i].reshape(W, -1, n_layers).permute(2, 0, 1).contiguous()
-            for i in range(2)
+            states[:, :, i].reshape(W, -1, n_layers).permute(2, 0, 1).contiguous() for i in range(2)
         )
         node, outputs = trg[:, 0], []
         for t in range(1, trg.shape[1]):
@@ -294,13 +294,3 @@ class MorphVAE(nn.Module):
             pooled = z.new_zeros(len(tree_samples), z.shape[1])
             idxs = tree_idxs[:, None].expand_as(z)
             return pooled.scatter_reduce(0, idxs, z, "amax", include_self=False)
-
-    def save(self, path):
-        torch.save({"config": self.config, "state_dict": self.state_dict()}, path)
-
-    @classmethod
-    def load(cls, path, map_location=None):
-        ckpt = torch.load(path, map_location=map_location, weights_only=True)
-        model = cls(**ckpt["config"])
-        model.load_state_dict(ckpt["state_dict"])
-        return model
